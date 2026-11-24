@@ -34,6 +34,11 @@ class TipoServicoMatrizaria(models.Model):
         verbose_name="Exige Matriz Física?",
         help_text="Se marcado, a solicitação não poderá ser finalizada sem a identificação do exemplar físico da matriz."
     )
+    exige_cavidade = models.BooleanField(
+        default=False,
+        verbose_name="Exige Cavidade?",
+        help_text="Obrigatória na abertura e edição de solicitações deste tipo.",
+    )
     ativo = models.BooleanField(default=True, db_index=True, verbose_name="Ativo")
     ordem_exibicao = models.PositiveIntegerField(default=1, verbose_name="Ordem de Exibição")
 
@@ -368,6 +373,14 @@ class SolicitacaoServicoMatrizaria(models.Model):
         related_name="solicitacoes_matrizaria",
         verbose_name="Prensa / Máquina"
     )
+    cavidade = models.ForeignKey(
+        "production.ProductionCavityConfig",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="solicitacoes_matrizaria",
+        verbose_name="Cavidade",
+    )
     prensa_nome_snapshot = models.CharField(
         max_length=120,
         editable=False,
@@ -656,6 +669,9 @@ class SolicitacaoServicoMatrizaria(models.Model):
         elif self.destino == "MATRIZARIA":
             if self.prensa is not None:
                 raise ValidationError({"prensa": "Serviço interno da Matrizaria não deve possuir máquina vinculada."})
+        if self.cavidade_id:
+            if not self.prensa_id or self.cavidade.machine_config.machine_id != self.prensa_id:
+                raise ValidationError({"cavidade": "A cavidade deve pertencer à prensa selecionada."})
 
 
 class CicloExecucaoMatrizaria(models.Model):

@@ -5,6 +5,8 @@ app_name = "production"
 
 urlpatterns = [
     path("", views.production_dashboard, name="dashboard"),
+    path("cavidades/<int:cavity_id>/corrigir-matriz/", views.correct_cavity_matrix, name="matrix_correct"),
+    path("cavidades/<int:cavity_id>/meta-turno/", views.set_cavity_shift_target, name="shift_target_set"),
     path("maquinas/<int:pk>/", views.machine_detail, name="machine_detail"),
     path("maquinas/<int:machine_id>/cavidades/<int:cavity_id>/", views.cavity_detail, name="cavity_detail"),
     path("plano-turno/", views.pcp_plan_list, name="shift_plan"),

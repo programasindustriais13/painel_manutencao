@@ -6,6 +6,7 @@ from django.db.models import Q
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from maintenance.models import Machine
+from production.models import ProductionCavityConfig
 from .models import (
     TipoServicoMatrizaria,
     MatrizFisica,
@@ -91,6 +92,30 @@ def format_matriz_fisica_label(obj: MatrizFisica) -> str:
     return getattr(obj, "rotulo_completo", str(obj))
 
 
+class CavidadeSelect(forms.Select):
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        option = super().create_option(name, value, label, selected, index, subindex, attrs)
+        instance = getattr(value, "instance", None)
+        if instance is not None:
+            option["attrs"]["data-prensa-id"] = str(instance.machine_config.machine_id)
+        return option
+
+
+class TipoServicoSelect(forms.Select):
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        option = super().create_option(name, value, label, selected, index, subindex, attrs)
+        instance = getattr(value, "instance", None)
+        if instance is not None:
+            option["attrs"]["data-exige-cavidade"] = "1" if instance.exige_cavidade else "0"
+        return option
+
+
+def get_cavidades_queryset():
+    return ProductionCavityConfig.objects.select_related("machine_config__machine").order_by(
+        "machine_config__machine__nome", "ordem", "id"
+    )
+
+
 class SolicitacaoServicoForm(forms.ModelForm):
     idempotency_key = forms.CharField(widget=forms.HiddenInput(), required=False)
     destino = forms.CharField(widget=forms.HiddenInput(), required=False)
@@ -108,13 +133,15 @@ class SolicitacaoServicoForm(forms.ModelForm):
         fields = [
             "destino",
             "prensa",
+            "cavidade",
             "tipo_servico",
             "matriz_fisica",
             "prioridade",
             "descricao_solicitacao",
         ]
         widgets = {
-            "tipo_servico": forms.Select(attrs={"class": "form-select"}),
+            "tipo_servico": TipoServicoSelect(attrs={"class": "form-select"}),
+            "cavidade": CavidadeSelect(attrs={"class": "form-select"}),
             "matriz_fisica": forms.Select(attrs={"class": "form-select"}),
             "prioridade": forms.Select(attrs={"class": "form-select"}),
             "descricao_solicitacao": forms.Textarea(
@@ -130,6 +157,9 @@ class SolicitacaoServicoForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["prensa"].queryset = get_prensas_queryset()
+        self.fields["cavidade"].queryset = get_cavidades_queryset()
+        self.fields["cavidade"].required = False
+        self.fields["cavidade"].empty_label = "--- Selecione a cavidade ---"
         self.fields["prensa"].label_from_instance = lambda obj: format_prensa_label(obj)
         if self.instance and self.instance.pk and self.instance.destino == "MATRIZARIA":
             self.initial["prensa"] = OPCAO_MATRIZARIA_VALOR
@@ -164,6 +194,12 @@ class SolicitacaoServicoForm(forms.ModelForm):
         if destino:
             self.instance.destino = destino
         self.instance.prensa = prensa
+        cavidade = cleaned_data.get("cavidade")
+        tipo = cleaned_data.get("tipo_servico")
+        if tipo and tipo.exige_cavidade and not cavidade:
+            self.add_error("cavidade", "A cavidade é obrigatória para este tipo de serviço.")
+        if cavidade and (not prensa or cavidade.machine_config.machine_id != prensa.id):
+            self.add_error("cavidade", "A cavidade deve pertencer à prensa selecionada.")
 
         if destino == "MAQUINA" and not prensa:
             self.add_error("prensa", "Prensa / Máquina é obrigatória quando o destino for máquina.")
@@ -302,11 +338,18 @@ class EditarSolicitacaoForm(forms.Form):
         label="Destino do Serviço",
         error_messages={"required": "Selecione o Destino do Serviço (Matrizaria ou uma Prensa / Máquina)."},
     )
+    cavidade = forms.ModelChoiceField(
+        queryset=ProductionCavityConfig.objects.none(),
+        required=False,
+        empty_label="--- Selecione a cavidade ---",
+        widget=CavidadeSelect(attrs={"class": "form-select"}),
+        label="Cavidade",
+    )
     tipo_servico = forms.ModelChoiceField(
         queryset=TipoServicoMatrizaria.objects.filter(ativo=True).order_by("nome"),
         required=True,
         empty_label="--- Selecione o Tipo de Serviço ---",
-        widget=forms.Select(attrs={"class": "form-select"}),
+        widget=TipoServicoSelect(attrs={"class": "form-select"}),
         label="Tipo de Serviço",
     )
     matriz_fisica = forms.ModelChoiceField(
@@ -348,6 +391,7 @@ class EditarSolicitacaoForm(forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["prensa"].queryset = get_prensas_queryset()
+        self.fields["cavidade"].queryset = get_cavidades_queryset()
         self.fields["prensa"].label_from_instance = lambda obj: format_prensa_label(obj)
         self.fields["matriz_fisica"].label_from_instance = lambda obj: format_matriz_fisica_label(obj)
 
@@ -373,6 +417,11 @@ class EditarSolicitacaoForm(forms.Form):
             self.add_error("prensa", "Serviço interno da Matrizaria não deve possuir máquina vinculada.")
 
         tipo = cleaned_data.get("tipo_servico")
+        cavidade = cleaned_data.get("cavidade")
+        if tipo and tipo.exige_cavidade and not cavidade:
+            self.add_error("cavidade", "A cavidade é obrigatória para este tipo de serviço.")
+        if cavidade and (not prensa or cavidade.machine_config.machine_id != prensa.id):
+            self.add_error("cavidade", "A cavidade deve pertencer à prensa selecionada.")
         matriz = cleaned_data.get("matriz_fisica")
         if tipo and tipo.exige_matriz_fisica and not matriz:
             self.add_error(

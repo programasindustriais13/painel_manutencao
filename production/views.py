@@ -9,9 +9,12 @@ from django.urls import reverse
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger, Page
 from django.db import transaction
 from django.db.models import Q
+from django.core.exceptions import ValidationError
+from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from maintenance.models import Machine
-from .decorators import lider_producao_required, lider_ou_pcp_required, superuser_required
-from .services import ProductionStateService, PCPCalculationService, BladderTrackingService, scada_reader
+from .decorators import lider_producao_required, lider_ou_pcp_required, superuser_required, can_edit_matrix, can_edit_shift_target
+from .services import ProductionStateService, PCPCalculationService, BladderTrackingService, ProductionLocalControlService, scada_reader
 from .services_calandra import CalandraHistoricalService
 from .services_caldeira import CaldeiraHistoricalService, CALDEIRA_VARIABLES_CONFIG
 from .services_caldeira_fast import CaldeiraFastReader
@@ -62,20 +65,65 @@ def production_dashboard(request):
         data_final_str=data_final if data_final else None,
         periodo=periodo if periodo else None
     )
+    state["machines"] = ProductionStateService.build_press_scope_cards(state["machines"])
+    state["total_count"] = len(state["machines"])
+    state["can_edit_matrix"] = can_edit_matrix(request.user)
+    state["can_edit_target"] = can_edit_shift_target(request.user)
+    state["can_edit_production"] = state["can_edit_matrix"] or state["can_edit_target"]
+    state["matrix_catalog_options"] = ProductionMatrixCatalog.objects.filter(ativo=True).order_by(
+        "nome_exibicao", "codigo"
+    )
     return render(request, "production/dashboard.html", state)
+
+
+@login_required
+@require_POST
+def correct_cavity_matrix(request, cavity_id):
+    try:
+        changed = ProductionLocalControlService.set_installed_matrix(
+            cavity_id=cavity_id,
+            matrix_catalog_id=request.POST.get("matrix_catalog_id"),
+            reason=request.POST.get("motivo"),
+            user=request.user,
+        )
+    except ValidationError as exc:
+        messages.error(request, "; ".join(exc.messages))
+    else:
+        messages.success(request, "Matriz instalada corrigida." if changed else "Esta matriz já está registrada na cavidade.")
+    return redirect("production:dashboard")
+
+
+@login_required
+@require_POST
+def set_cavity_shift_target(request, cavity_id):
+    try:
+        changed = ProductionLocalControlService.set_shift_target(
+            cavity_id=cavity_id,
+            planned_quantity=request.POST.get("planned_quantity"),
+            reason=request.POST.get("motivo"),
+            user=request.user,
+        )
+    except ValidationError as exc:
+        messages.error(request, "; ".join(exc.messages))
+    else:
+        messages.success(request, "Meta do turno atualizada." if changed else "Esta meta já está registrada no turno.")
+    return redirect("production:dashboard")
 
 
 @lider_producao_required
 def machine_detail(request, pk):
     """
-    Renderiza os detalhes e histórico de paradas de uma máquina específica.
+    Renderiza os detalhes, histórico de paradas e histórico unificado de intervenções de uma máquina específica.
     """
     inicio = request.GET.get("inicio", "").strip()
     fim = request.GET.get("fim", "").strip()
     data_inicio = request.GET.get("data_inicio", "").strip()
     data_final = request.GET.get("data_final", "").strip()
     periodo = request.GET.get("periodo", "").strip()
-    page = request.GET.get("page", "1").strip()
+    
+    page_paradas = request.GET.get("page_paradas") or request.GET.get("page", "1")
+    page_paradas = str(page_paradas).strip()
+    page_intervencoes = request.GET.get("page_intervencoes", "1").strip()
 
     detail_state = ProductionStateService.get_machine_detail(
         config_id=pk,
@@ -84,14 +132,18 @@ def machine_detail(request, pk):
         data_inicio_str=data_inicio if data_inicio else None,
         data_final_str=data_final if data_final else None,
         periodo=periodo if periodo else None,
-        page=page
+        page=page_paradas
     )
 
     # Histórico Integrado da Prensa: [ Todos | Manutenção | Matrizaria ]
     from maintenance.views import _user_can_access_maintenance, _user_can_access_matrizaria
     from matrizaria.services import MatrizariaService
+    from django.core.paginator import Paginator
 
     origem_filtro = request.GET.get("origem_filtro", "TODOS").upper()
+    if origem_filtro not in ["TODOS", "MANUTENCAO", "MATRIZARIA"]:
+        origem_filtro = "TODOS"
+
     can_view_maint = _user_can_access_maintenance(request.user)
     can_view_matriz = _user_can_access_matrizaria(request.user)
 
@@ -100,11 +152,42 @@ def machine_detail(request, pk):
         can_view_maintenance=can_view_maint,
         can_view_matrizaria=can_view_matriz,
         origem_filtro=origem_filtro,
+        start_dt=detail_state.get("start_dt"),
+        end_dt=detail_state.get("end_dt"),
     )
-    detail_state["historico_unificado"] = historico_unificado
+
+    # Paginação independente (10 itens por página)
+    paginator_intervencoes = Paginator(historico_unificado, 10)
+    page_intervencoes_obj = paginator_intervencoes.get_page(page_intervencoes)
+
+    # Montar querystrings base para manter filtros ao paginar
+    params_base = []
+    periodo_ativo = detail_state["filters"]["periodo_ativo"]
+    if periodo_ativo == "custom":
+        if inicio:
+            params_base.append(f"inicio={inicio}")
+        elif detail_state["filters"].get("inicio_str"):
+            params_base.append(f"inicio={detail_state['filters']['inicio_str']}")
+        if fim:
+            params_base.append(f"fim={fim}")
+        elif detail_state["filters"].get("fim_str"):
+            params_base.append(f"fim={detail_state['filters']['fim_str']}")
+    elif periodo:
+        params_base.append(f"periodo={periodo}")
+    else:
+        params_base.append("periodo=turno_atual")
+
+    querystring_base = "&".join(params_base)
+
+    detail_state["historico_unificado"] = page_intervencoes_obj
+    detail_state["page_intervencoes_obj"] = page_intervencoes_obj
+    detail_state["paginator_intervencoes"] = paginator_intervencoes
     detail_state["origem_filtro"] = origem_filtro
     detail_state["can_view_maint"] = can_view_maint
     detail_state["can_view_matriz"] = can_view_matriz
+    detail_state["querystring_base"] = querystring_base
+    detail_state["page_paradas_num"] = detail_state["page_obj"].number if detail_state.get("page_obj") else 1
+    detail_state["page_intervencoes_num"] = page_intervencoes_obj.number
 
     return render(request, "production/machine_detail.html", detail_state)
 

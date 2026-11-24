@@ -481,12 +481,6 @@
                             </a>
                         </li>
                         <li>
-                            <a href="{% url 'production:pcp_plan_list' %}" class="sidebar-link {% if 'pcp' in request.resolver_match.url_name %}active{% endif %}">
-                                <i class="bi bi-calendar-check-fill"></i>
-                                <span>Programação PCP</span>
-                            </a>
-                        </li>
-                        <li>
                             <a href="{% url 'production:machine_reports_hub' %}" class="sidebar-link {% if 'relatorios' in request.path %}active{% endif %}">
                                 <i class="bi bi-file-earmark-bar-graph-fill"></i>
                                 <span>Relatórios de Máquinas</span>
@@ -515,12 +509,6 @@
                             <a href="{% url 'production:catalog_list' %}" class="sidebar-link {% if request.resolver_match.url_name == 'catalog_list' %}active{% endif %}">
                                 <i class="bi bi-grid-3x3-gap-fill"></i>
                                 <span>Catálogo de Matrizes</span>
-                            </a>
-                        </li>
-                        <li>
-                            <a href="{% url 'production:target_list' %}" class="sidebar-link {% if request.resolver_match.url_name == 'target_list' %}active{% endif %}">
-                                <i class="bi bi-bullseye"></i>
-                                <span>Metas de Produção</span>
                             </a>
                         </li>
                     </ul>
@@ -620,12 +608,6 @@
                                 </a>
                             </li>
                             <li>
-                                <a href="{% url 'production:pcp_plan_list' %}" class="sidebar-link {% if 'pcp' in request.resolver_match.url_name %}active{% endif %}">
-                                <i class="bi bi-calendar-check-fill"></i>
-                                <span>Programação PCP</span>
-                            </a>
-                            </li>
-                            <li>
                                 <a href="{% url 'production:machine_reports_hub' %}" class="sidebar-link {% if 'relatorios' in request.path %}active{% endif %}">
                                     <i class="bi bi-file-earmark-bar-graph-fill"></i>
                                     <span>Relatórios de Máquinas</span>
@@ -653,12 +635,6 @@
                                 <a href="{% url 'production:catalog_list' %}" class="sidebar-link {% if request.resolver_match.url_name == 'catalog_list' %}active{% endif %}">
                                     <i class="bi bi-grid-3x3-gap-fill"></i>
                                     <span>Catálogo de Matrizes</span>
-                                </a>
-                            </li>
-                            <li>
-                                <a href="{% url 'production:target_list' %}" class="sidebar-link {% if request.resolver_match.url_name == 'target_list' %}active{% endif %}">
-                                    <i class="bi bi-bullseye"></i>
-                                    <span>Metas de Produção</span>
                                 </a>
                             </li>
                         </ul>

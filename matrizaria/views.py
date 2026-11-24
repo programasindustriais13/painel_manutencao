@@ -227,6 +227,7 @@ def solicitar_servico_view(request):
                     solicitado_por=request.user,
                     prioridade=form.cleaned_data["prioridade"],
                     matriz_fisica=form.cleaned_data["matriz_fisica"],
+                    cavidade=form.cleaned_data["cavidade"],
                     destino=form.cleaned_data.get("destino", "MAQUINA"),
                 )
                 if session_key:
@@ -340,6 +341,7 @@ def detalhe_servico_view(request, pk):
         initial={
             "destino": solicitacao.destino,
             "prensa": "__MATRIZARIA__" if solicitacao.destino == "MATRIZARIA" else solicitacao.prensa_id,
+            "cavidade": solicitacao.cavidade_id,
             "tipo_servico": solicitacao.tipo_servico_id,
             "matriz_fisica": solicitacao.matriz_fisica_id,
             "prioridade": solicitacao.prioridade,
@@ -413,6 +415,7 @@ def editar_solicitacao_view(request, pk):
                 prensa=form.cleaned_data["prensa"],
                 tipo_servico=form.cleaned_data["tipo_servico"],
                 matriz_fisica=form.cleaned_data["matriz_fisica"],
+                cavidade=form.cleaned_data["cavidade"],
                 prioridade=form.cleaned_data["prioridade"],
                 descricao_solicitacao=form.cleaned_data["descricao_solicitacao"],
                 motivo_edicao=form.cleaned_data["motivo_edicao"],
@@ -875,6 +878,7 @@ def exportar_excel_view(request):
         "Motivo Devolução Retrabalho",
         "Descrição Solicitada",
         "Último Serviço Executado",
+        "Cavidade",
     ]
 
     ws_servicos.append(cabecalhos_servicos)
@@ -915,6 +919,7 @@ def exportar_excel_view(request):
             sanitize_excel_cell(item["motivo_devolucao_retrabalho"] or ""),
             sanitize_excel_cell(item["descricao_solicitacao"]),
             sanitize_excel_cell(item["descricao_servico_executado"]),
+            sanitize_excel_cell(item["cavidade_nome"]),
         ]
         ws_servicos.append(linha)
 

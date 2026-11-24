@@ -228,23 +228,43 @@
     <!-- Filter Control Bar -->
     <div class="card border-0 shadow-sm rounded-3 p-3 mb-4 bg-white">
         <form method="get" action="." class="row g-3 align-items-end">
-            <div class="col-12 col-md-6 col-lg-3">
+            {% if origem_filtro and origem_filtro != 'TODOS' %}
+            <input type="hidden" name="origem_filtro" value="{{ origem_filtro }}">
+            {% endif %}
+            <div class="col-12 col-xl-5">
                 <label class="form-label small fw-semibold text-muted mb-1"><i class="bi bi-funnel me-1"></i>Filtros Rápidos por Período</label>
-                <div class="btn-group w-100" role="group">
-                    <a href="?periodo=hoje" class="btn btn-outline-secondary btn-sm {% if filters.periodo_ativo == 'hoje' %}active{% endif %}">Hoje</a>
-                    <a href="?periodo=7d" class="btn btn-outline-secondary btn-sm {% if filters.periodo_ativo == '7d' %}active{% endif %}">Últimos 7 dias</a>
-                    <a href="?periodo=30d" class="btn btn-outline-secondary btn-sm {% if filters.periodo_ativo == '30d' %}active{% endif %}">Últimos 30 dias</a>
+                <div class="btn-group w-100 flex-wrap" role="group" aria-label="Atalhos de período">
+                    <a href="?periodo=turno_atual{% if origem_filtro and origem_filtro != 'TODOS' %}&origem_filtro={{ origem_filtro }}{% endif %}" 
+                       class="btn btn-sm {% if filters.periodo_ativo == 'turno_atual' %}btn-primary text-white fw-bold active{% else %}btn-outline-secondary{% endif %}">
+                        Turno Atual
+                    </a>
+                    <a href="?periodo=turno_anterior{% if origem_filtro and origem_filtro != 'TODOS' %}&origem_filtro={{ origem_filtro }}{% endif %}" 
+                       class="btn btn-sm {% if filters.periodo_ativo == 'turno_anterior' %}btn-primary text-white fw-bold active{% else %}btn-outline-secondary{% endif %}">
+                        Turno Anterior
+                    </a>
+                    <a href="?periodo=hoje{% if origem_filtro and origem_filtro != 'TODOS' %}&origem_filtro={{ origem_filtro }}{% endif %}" 
+                       class="btn btn-sm {% if filters.periodo_ativo == 'hoje' %}btn-primary text-white fw-bold active{% else %}btn-outline-secondary{% endif %}">
+                        Hoje
+                    </a>
+                    <a href="?periodo=ontem{% if origem_filtro and origem_filtro != 'TODOS' %}&origem_filtro={{ origem_filtro }}{% endif %}" 
+                       class="btn btn-sm {% if filters.periodo_ativo == 'ontem' %}btn-primary text-white fw-bold active{% else %}btn-outline-secondary{% endif %}">
+                        Ontem
+                    </a>
+                    <a href="?periodo=7d{% if origem_filtro and origem_filtro != 'TODOS' %}&origem_filtro={{ origem_filtro }}{% endif %}" 
+                       class="btn btn-sm {% if filters.periodo_ativo == '7d' %}btn-primary text-white fw-bold active{% else %}btn-outline-secondary{% endif %}">
+                        Últimos 7 dias
+                    </a>
                 </div>
             </div>
-            <div class="col-12 col-sm-6 col-md-3 col-lg-3">
+            <div class="col-12 col-sm-6 col-md-3 col-xl-2">
                 <label for="inicio" class="form-label small fw-semibold text-muted mb-1">Início do período</label>
                 <input type="datetime-local" id="inicio" name="inicio" class="form-control form-control-sm" value="{{ filters.inicio_str }}">
             </div>
-            <div class="col-12 col-sm-6 col-md-3 col-lg-3">
+            <div class="col-12 col-sm-6 col-md-3 col-xl-2">
                 <label for="fim" class="form-label small fw-semibold text-muted mb-1">Fim do período</label>
                 <input type="datetime-local" id="fim" name="fim" class="form-control form-control-sm" value="{{ filters.fim_str }}">
             </div>
-            <div class="col-12 col-md-3 col-lg-3 d-flex gap-2">
+            <div class="col-12 col-md-6 col-xl-3 d-flex gap-2">
                 <button type="submit" class="btn btn-primary btn-sm flex-fill fw-semibold">
                     <i class="bi bi-filter me-1"></i>Aplicar filtro
                 </button>
@@ -262,129 +282,61 @@
     </div>
     {% endif %}
 
-    <!-- Linha do Tempo Operacional (SPEC 05D) -->
+    <!-- Indicadores Operacionais do Período -->
     <div class="card border-0 shadow-sm rounded-3 p-3 mb-4 bg-white">
         <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center mb-3 gap-2">
             <div>
                 <h5 class="fw-bold text-dark mb-0">
-                    <i class="bi bi-activity text-success me-2"></i>Linha do Tempo Operacional
+                    <i class="bi bi-speedometer2 text-primary me-2"></i>Indicadores Operacionais do Período
                 </h5>
-                <span class="text-muted small">Visualização contínua dos ciclos de Produção, Parada e Sem Comunicação no período</span>
+                <span class="text-muted small">Totais e indicadores consolidados para o intervalo selecionado</span>
             </div>
-            <div class="d-flex align-items-center gap-3 small">
-                <span><i class="bi bi-square-fill me-1" style="color: #22c55e;"></i>Produzindo</span>
-                <span><i class="bi bi-square-fill me-1" style="color: #ef4444;"></i>Parada</span>
-                <span><i class="bi bi-square-fill me-1" style="color: #9ca3af;"></i>Sem comunicação</span>
-            </div>
-        </div>
-
-        <!-- Barra Horizontal da Linha do Tempo -->
-        <div class="p-2 bg-light border rounded-3 mb-3">
-            <div class="d-flex w-100 rounded-2 overflow-hidden position-relative" style="height: 36px; background-color: #e2e8f0;">
-                {% for seg in timeline_segments %}
-                <div class="timeline-segment position-relative"
-                     style="width: {{ seg.width_pct }}%; background-color: {{ seg.color_hex }}; min-width: 2px; height: 100%; border-right: 1px solid rgba(255,255,255,0.4);"
-                     data-bs-toggle="tooltip"
-                     data-bs-html="true"
-                     title="<strong>{{ seg.state_label }}</strong><br>Início: {{ seg.eff_start|date:'d/m/Y H:i:s' }}<br>Fim: {% if seg.is_open %}now (Em andamento){% else %}{{ seg.eff_end|date:'d/m/Y H:i:s' }}{% endif %}<br>Duração: {{ seg.duracao_str }}">
-                </div>
-                {% empty %}
-                <div class="w-100 d-flex align-items-center justify-content-center text-muted small">
-                    Nenhum intervalo registrado no período.
-                </div>
-                {% endfor %}
-            </div>
-            <div class="d-flex justify-content-between text-muted fs-8 mt-1 px-1">
-                <span>{{ filters.data_inicio_str }}</span>
-                <span>{{ filters.data_final_str }}</span>
+            <div class="text-muted small">
+                <i class="bi bi-calendar-range me-1"></i><strong>{{ filters.inicio_formatado|default:filters.inicio_str }}</strong> até <strong>{{ filters.fim_formatado|default:filters.fim_str }}</strong>
             </div>
         </div>
 
         <!-- KPIs Complementares do Período -->
-        <div class="row g-2 pt-2 border-top">
+        <div class="row g-2">
             <div class="col-6 col-md-4 col-lg-2">
-                <div class="p-2 border rounded text-center bg-light">
+                <div class="p-2 border rounded text-center bg-light h-100">
                     <span class="d-block text-muted fs-8">Tempo Produzindo</span>
                     <strong class="text-success fs-6">{{ kpi.tempo_produzindo_str }}</strong>
                     <span class="badge bg-success-subtle text-success d-block mt-1 fs-8">{{ kpi.percentual_produzindo }}%</span>
                 </div>
             </div>
             <div class="col-6 col-md-4 col-lg-2">
-                <div class="p-2 border rounded text-center bg-light">
+                <div class="p-2 border rounded text-center bg-light h-100">
                     <span class="d-block text-muted fs-8">Tempo Parado</span>
                     <strong class="text-danger fs-6">{{ kpi.tempo_parado_str }}</strong>
                     <span class="badge bg-danger-subtle text-danger d-block mt-1 fs-8">{{ kpi.percentual_parado }}%</span>
                 </div>
             </div>
             <div class="col-6 col-md-4 col-lg-2">
-                <div class="p-2 border rounded text-center bg-light">
+                <div class="p-2 border rounded text-center bg-light h-100">
                     <span class="d-block text-muted fs-8">Sem Comunicação</span>
                     <strong class="text-secondary fs-6">{{ kpi.tempo_sem_comunicacao_str }}</strong>
                     <span class="badge bg-secondary-subtle text-secondary d-block mt-1 fs-8">Indeterminado</span>
                 </div>
             </div>
             <div class="col-6 col-md-4 col-lg-2">
-                <div class="p-2 border rounded text-center bg-light">
+                <div class="p-2 border rounded text-center bg-light h-100">
                     <span class="d-block text-muted fs-8">Ciclos de Produção</span>
                     <strong class="text-dark fs-6">{{ kpi.qtd_ciclos_producao }}</strong>
                 </div>
             </div>
             <div class="col-6 col-md-4 col-lg-2">
-                <div class="p-2 border rounded text-center bg-light">
+                <div class="p-2 border rounded text-center bg-light h-100">
                     <span class="d-block text-muted fs-8">Quantidade de Paradas</span>
                     <strong class="text-dark fs-6">{{ kpi.qtd_paradas }}</strong>
                 </div>
             </div>
             <div class="col-6 col-md-4 col-lg-2">
-                <div class="p-2 border rounded text-center bg-light">
+                <div class="p-2 border rounded text-center bg-light h-100">
                     <span class="d-block text-muted fs-8">Duração Média Parada</span>
                     <strong class="text-dark fs-6">{{ kpi.duracao_media_str }}</strong>
                 </div>
             </div>
-        </div>
-    </div>
-
-    <!-- Anomalias de Parâmetros de Processo -->
-    <div class="card border-0 shadow-sm rounded-3 p-3 bg-white mb-4">
-        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-            <h5 class="fw-bold mb-0 text-dark"><i class="bi bi-activity me-2 text-warning"></i>Anomalias de Parâmetros de Processo</h5>
-            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-3 py-2 rounded-pill fw-semibold">
-                <i class="bi bi-exclamation-triangle-fill me-1"></i>{{ anomalias_ativas|length }} ativa(s)
-            </span>
-        </div>
-
-        <div class="alert alert-secondary py-2 px-3 mb-3 d-flex align-items-center gap-2 fs-8 text-secondary">
-            <i class="bi bi-info-circle-fill"></i>
-            <span>{{ precisao_temporal_notice }}</span>
-        </div>
-
-        <div class="anomalies-list">
-            {% for anom in anomalias_ativas %}
-            <div class="p-3 border border-warning-subtle rounded-3 mb-2 bg-warning-subtle bg-opacity-10">
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                    <span class="fw-bold text-dark"><i class="bi bi-thermometer-half me-1 text-danger"></i>{{ anom.parametro }} ({{ anom.cavidade_nome }})</span>
-                    <span class="badge bg-danger text-white px-2 py-1 fs-8"><i class="bi bi-exclamation-circle me-1"></i>{{ anom.tipo_limite }} VIOLADO</span>
-                </div>
-                <div class="row g-2 text-muted small mt-1">
-                    <div class="col-12 col-md-4">
-                        <span class="d-block">Último Valor: <strong class="text-danger fs-6">{{ anom.valor_atual }}{{ anom.unidade }}</strong></span>
-                        <span class="d-block fs-8 text-secondary">Limite: {{ anom.limite }}{{ anom.unidade }}</span>
-                    </div>
-                    <div class="col-12 col-md-4">
-                        <span class="d-block">Mín: {{ anom.menor_valor }}{{ anom.unidade }} | Máx: {{ anom.maior_valor }}{{ anom.unidade }}</span>
-                        <span class="d-block fs-8 text-secondary">Produto/Matriz: {{ anom.produto }} / {{ anom.matriz }}</span>
-                    </div>
-                    <div class="col-12 col-md-4 text-md-end">
-                        <span class="d-block text-muted small"><i class="bi bi-clock me-1"></i>Início: {{ anom.inicio_str }}</span>
-                    </div>
-                </div>
-            </div>
-            {% empty %}
-            <div class="text-center py-3 text-muted fs-8">
-                <i class="bi bi-check-circle fs-4 d-block mb-1 text-success"></i>
-                Nenhuma anomalia de parâmetro de processo ativa nesta máquina.
-            </div>
-            {% endfor %}
         </div>
     </div>
 
@@ -483,7 +435,7 @@
             </table>
         </div>
 
-        <!-- Controls for Pagination -->
+        <!-- Controls for Pagination Paradas -->
         {% if page_obj and page_obj.paginator.num_pages > 1 %}
         <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center mt-3 pt-3 border-top gap-2">
             <div class="text-muted small">
@@ -493,7 +445,7 @@
                 <ul class="pagination pagination-sm mb-0">
                     {% if page_obj.has_previous %}
                     <li class="page-item">
-                        <a class="page-link" href="?page={{ page_obj.previous_page_number }}{% if querystring %}&{{ querystring }}{% endif %}" aria-label="Anterior">
+                        <a class="page-link" href="?page_paradas={{ page_obj.previous_page_number }}&page_intervencoes={{ page_intervencoes_num }}{% if origem_filtro and origem_filtro != 'TODOS' %}&origem_filtro={{ origem_filtro }}{% endif %}{% if querystring_base %}&{{ querystring_base }}{% endif %}" aria-label="Anterior">
                             <span aria-hidden="true">&laquo; Anterior</span>
                         </a>
                     </li>
@@ -510,14 +462,14 @@
                     </li>
                     {% elif p >= page_obj.number|add:"-2" and p <= page_obj.number|add:"2" %}
                     <li class="page-item">
-                        <a class="page-link" href="?page={{ p }}{% if querystring %}&{{ querystring }}{% endif %}">{{ p }}</a>
+                        <a class="page-link" href="?page_paradas={{ p }}&page_intervencoes={{ page_intervencoes_num }}{% if origem_filtro and origem_filtro != 'TODOS' %}&origem_filtro={{ origem_filtro }}{% endif %}{% if querystring_base %}&{{ querystring_base }}{% endif %}">{{ p }}</a>
                     </li>
                     {% endif %}
                     {% endfor %}
 
                     {% if page_obj.has_next %}
                     <li class="page-item">
-                        <a class="page-link" href="?page={{ page_obj.next_page_number }}{% if querystring %}&{{ querystring }}{% endif %}" aria-label="Próxima">
+                        <a class="page-link" href="?page_paradas={{ page_obj.next_page_number }}&page_intervencoes={{ page_intervencoes_num }}{% if origem_filtro and origem_filtro != 'TODOS' %}&origem_filtro={{ origem_filtro }}{% endif %}{% if querystring_base %}&{{ querystring_base }}{% endif %}" aria-label="Próxima">
                             <span aria-hidden="true">Próxima &raquo;</span>
                         </a>
                     </li>
@@ -531,30 +483,36 @@
         </div>
         {% endif %}
     </div>
-</div>
 
     <!-- Histórico Unificado da Prensa: Todos | Manutenção | Matrizaria -->
-    <div class="card border-0 shadow-sm rounded-4 mb-4">
+    <div class="card border-0 shadow-sm rounded-4 mb-4 bg-white">
         <div class="card-header bg-white border-0 py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
             <div class="d-flex align-items-center gap-2">
                 <i class="bi bi-clock-history fs-5 text-primary"></i>
-                <h5 class="fw-bold mb-0 text-dark">Histórico Unificado de Intervenções no Equipamento</h5>
+                <div>
+                    <h5 class="fw-bold mb-0 text-dark">Histórico Unificado de Intervenções no Equipamento</h5>
+                    {% if page_intervencoes_obj and page_intervencoes_obj.paginator.count > 0 %}
+                    <span class="text-muted small">
+                        Exibindo <strong>{{ page_intervencoes_obj.start_index }}–{{ page_intervencoes_obj.end_index }}</strong> de <strong>{{ page_intervencoes_obj.paginator.count }}</strong> intervenções
+                    </span>
+                    {% endif %}
+                </div>
             </div>
 
             <!-- Filtro de Abas/Pills: Todos | Manutenção | Matrizaria -->
             <div class="btn-group btn-group-sm" role="group" aria-label="Filtro de Origem">
-                <a href="?origem_filtro=TODOS" 
+                <a href="?origem_filtro=TODOS&page_paradas={{ page_paradas_num }}&page_intervencoes=1{% if querystring_base %}&{{ querystring_base }}{% endif %}" 
                    class="btn {% if origem_filtro == 'TODOS' %}btn-primary fw-bold{% else %}btn-outline-secondary{% endif %}">
                     Todos
                 </a>
                 {% if can_view_maint %}
-                <a href="?origem_filtro=MANUTENCAO" 
+                <a href="?origem_filtro=MANUTENCAO&page_paradas={{ page_paradas_num }}&page_intervencoes=1{% if querystring_base %}&{{ querystring_base }}{% endif %}" 
                    class="btn {% if origem_filtro == 'MANUTENCAO' %}btn-primary fw-bold{% else %}btn-outline-secondary{% endif %}">
                     Manutenção
                 </a>
                 {% endif %}
                 {% if can_view_matriz %}
-                <a href="?origem_filtro=MATRIZARIA" 
+                <a href="?origem_filtro=MATRIZARIA&page_paradas={{ page_paradas_num }}&page_intervencoes=1{% if querystring_base %}&{{ querystring_base }}{% endif %}" 
                    class="btn {% if origem_filtro == 'MATRIZARIA' %}btn-primary fw-bold{% else %}btn-outline-secondary{% endif %}">
                     Matrizaria
                 </a>
@@ -632,5 +590,54 @@
                 </table>
             </div>
         </div>
+
+        <!-- Controls for Intervencoes Pagination -->
+        {% if page_intervencoes_obj and page_intervencoes_obj.paginator.num_pages > 1 %}
+        <div class="card-footer bg-white d-flex flex-column flex-sm-row justify-content-between align-items-center py-3 border-top gap-2">
+            <div class="text-muted small">
+                Página <strong>{{ page_intervencoes_obj.number }}</strong> de <strong>{{ page_intervencoes_obj.paginator.num_pages }}</strong> (Total: {{ page_intervencoes_obj.paginator.count }} intervenções)
+            </div>
+            <nav aria-label="Navegação de páginas de intervenções">
+                <ul class="pagination pagination-sm mb-0">
+                    {% if page_intervencoes_obj.has_previous %}
+                    <li class="page-item">
+                        <a class="page-link" href="?page_intervencoes={{ page_intervencoes_obj.previous_page_number }}&page_paradas={{ page_paradas_num }}{% if origem_filtro and origem_filtro != 'TODOS' %}&origem_filtro={{ origem_filtro }}{% endif %}{% if querystring_base %}&{{ querystring_base }}{% endif %}" aria-label="Anterior">
+                            <span aria-hidden="true">&laquo; Anterior</span>
+                        </a>
+                    </li>
+                    {% else %}
+                    <li class="page-item disabled">
+                        <span class="page-link">&laquo; Anterior</span>
+                    </li>
+                    {% endif %}
+
+                    {% for p in page_intervencoes_obj.paginator.page_range %}
+                    {% if p == page_intervencoes_obj.number %}
+                    <li class="page-item active" aria-current="page">
+                        <span class="page-link">{{ p }}</span>
+                    </li>
+                    {% elif p >= page_intervencoes_obj.number|add:"-2" and p <= page_intervencoes_obj.number|add:"2" %}
+                    <li class="page-item">
+                        <a class="page-link" href="?page_intervencoes={{ p }}&page_paradas={{ page_paradas_num }}{% if origem_filtro and origem_filtro != 'TODOS' %}&origem_filtro={{ origem_filtro }}{% endif %}{% if querystring_base %}&{{ querystring_base }}{% endif %}">{{ p }}</a>
+                    </li>
+                    {% endif %}
+                    {% endfor %}
+
+                    {% if page_intervencoes_obj.has_next %}
+                    <li class="page-item">
+                        <a class="page-link" href="?page_intervencoes={{ page_intervencoes_obj.next_page_number }}&page_paradas={{ page_paradas_num }}{% if origem_filtro and origem_filtro != 'TODOS' %}&origem_filtro={{ origem_filtro }}{% endif %}{% if querystring_base %}&{{ querystring_base }}{% endif %}" aria-label="Próxima">
+                            <span aria-hidden="true">Próxima &raquo;</span>
+                        </a>
+                    </li>
+                    {% else %}
+                    <li class="page-item disabled">
+                        <span class="page-link">Próxima &raquo;</span>
+                    </li>
+                    {% endif %}
+                </ul>
+            </nav>
+        </div>
+        {% endif %}
     </div>
+</div>
 {% endblock %}

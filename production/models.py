@@ -1929,6 +1929,101 @@ class ProductionPCPPlanHistory(models.Model):
         return f"Histórico PCP #{self.pcp_plan_id} [{self.get_action_type_display()}] em {self.created_at.strftime('%d/%m/%Y %H:%M')}"
 
 
+class ProductionCavityMatrixInstallation(models.Model):
+    """Matriz local vigente; os eventos guardam cada instalação sem afetar o SCADA."""
+
+    SOURCE_CHOICES = [("MANUAL", "Correção manual"), ("MATRIZARIA", "Matrizaria")]
+    cavity_config = models.OneToOneField(
+        ProductionCavityConfig, on_delete=models.CASCADE, related_name="local_matrix_installation"
+    )
+    matrix_catalog = models.ForeignKey(ProductionMatrixCatalog, on_delete=models.PROTECT)
+    matrix_physical = models.ForeignKey(
+        "matrizaria.MatrizFisica", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="current_production_installations",
+    )
+    source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default="MANUAL")
+    source_reference = models.CharField(max_length=100, blank=True)
+    reason = models.TextField()
+    updated_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = "Matriz local instalada na cavidade"
+        verbose_name_plural = "Matrizes locais instaladas nas cavidades"
+
+
+class ProductionCavityMatrixInstallationEvent(models.Model):
+    cavity_config = models.ForeignKey(
+        ProductionCavityConfig, on_delete=models.PROTECT, related_name="local_matrix_events"
+    )
+    previous_matrix_catalog = models.ForeignKey(
+        ProductionMatrixCatalog, null=True, blank=True, on_delete=models.PROTECT,
+        related_name="installation_events_as_previous"
+    )
+    matrix_catalog = models.ForeignKey(
+        ProductionMatrixCatalog, on_delete=models.PROTECT, related_name="installation_events"
+    )
+    previous_matrix_physical = models.ForeignKey(
+        "matrizaria.MatrizFisica", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="production_installation_events_as_previous",
+    )
+    matrix_physical = models.ForeignKey(
+        "matrizaria.MatrizFisica", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="production_installation_events",
+    )
+    solicitacao_matrizaria = models.OneToOneField(
+        "matrizaria.SolicitacaoServicoMatrizaria", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="production_installation_event",
+    )
+    source = models.CharField(max_length=20, choices=ProductionCavityMatrixInstallation.SOURCE_CHOICES)
+    source_reference = models.CharField(max_length=100, blank=True)
+    reason = models.TextField()
+    changed_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
+    changed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-changed_at", "-id"]
+        verbose_name = "Evento de instalação local de matriz"
+        verbose_name_plural = "Eventos de instalação local de matriz"
+
+
+class ProductionCavityShiftTarget(models.Model):
+    """Meta manual do turno de uma cavidade; prevalece apenas no card atual."""
+
+    cavity_config = models.ForeignKey(
+        ProductionCavityConfig, on_delete=models.CASCADE, related_name="manual_shift_targets"
+    )
+    date = models.DateField()
+    shift = models.ForeignKey(ProductionShift, on_delete=models.PROTECT)
+    planned_quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    reason = models.TextField()
+    updated_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["cavity_config", "date", "shift"], name="uniq_cavity_shift_target")
+        ]
+        verbose_name = "Meta manual por cavidade e turno"
+        verbose_name_plural = "Metas manuais por cavidade e turno"
+
+
+class ProductionCavityShiftTargetEvent(models.Model):
+    target = models.ForeignKey(
+        ProductionCavityShiftTarget, on_delete=models.PROTECT, related_name="events"
+    )
+    previous_quantity = models.PositiveIntegerField(null=True, blank=True)
+    planned_quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    reason = models.TextField()
+    changed_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
+    changed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-changed_at", "-id"]
+        verbose_name = "Alteração de meta manual do turno"
+        verbose_name_plural = "Alterações de metas manuais do turno"
+
+
 
 
 

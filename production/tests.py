@@ -655,7 +655,7 @@ class ProductionDashboardViewTestCase(TestCase):
         client.force_login(self.prod_user)
         response = client.get(reverse("production:dashboard"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Painel de Estado Atual de Produção")
+        self.assertContains(response, "Produção — Prensas BOM")
 
     def test_dashboard_accessible_by_operator(self):
         """Usuário Operador acessa /producao/ com sucesso (200) devido ao acesso duplo."""
@@ -663,7 +663,7 @@ class ProductionDashboardViewTestCase(TestCase):
         client.force_login(self.operator_user)
         response = client.get(reverse("production:dashboard"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Painel de Estado Atual de Produção")
+        self.assertContains(response, "Produção — Prensas BOM")
 
     def test_dashboard_blocked_for_pure_technician_users(self):
         """Usuário Técnico puro da Manutenção é redirecionado e bloqueado de acessar /producao/."""
@@ -1304,9 +1304,8 @@ class Spec05BEnrichmentAndAlertTestCase(TestCase):
         # Renderizar Dashboard
         res_dash = client.get(reverse("production:dashboard"))
         self.assertEqual(res_dash.status_code, 200)
-        self.assertContains(res_dash, "Alerta: Prensa parada há mais de 5 minutos!")
-        self.assertContains(res_dash, "PROD-ALPHA - LOTE-77")
-        self.assertContains(res_dash, "M-101")
+        self.assertContains(res_dash, "PRENSA BOM 01")
+        self.assertContains(res_dash, "Aguardando configuração dos pontos da prensa.")
 
         # Renderizar Detalhe da Máquina
         res_detail = client.get(reverse("production:machine_detail", kwargs={"pk": self.config1.pk}))
@@ -1555,8 +1554,7 @@ class Spec05CMotivosParadaCavidadesTestCase(TestCase):
 
         res_dash = client.get(reverse("production:dashboard"))
         self.assertEqual(res_dash.status_code, 200)
-        self.assertContains(res_dash, "Falta de Material")
-        self.assertContains(res_dash, "Troca de Matriz")
+        self.assertContains(res_dash, "PRENSA BOM 01")
 
         res_detail = client.get(reverse("production:machine_detail", kwargs={"pk": self.config1.pk}))
         self.assertEqual(res_detail.status_code, 200)
@@ -1634,8 +1632,8 @@ class Spec05DHistoryAndTimelineTestCase(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertNotContains(res, "Total: 0 / 1000")
         self.assertNotContains(res, "Total: {{ m.producao_total }}")
-        self.assertContains(res, "Cavidade 1")
-        self.assertContains(res, "Cavidade 2")
+        self.assertEqual(len(res.context["machines"]), 12)
+        self.assertEqual(sum(len(m["cavidades"]) for m in res.context["machines"]), 32)
 
     def test_matrix_normalization_and_history_lifecycle(self):
         """Testa regras de normalização, abertura, manutenção e fechamento de histórico de matrizes."""
@@ -1826,7 +1824,8 @@ class Spec05DHistoryAndTimelineTestCase(TestCase):
 
         res_detail_ok = self.client.get(reverse("production:machine_detail", kwargs={"pk": self.config1.pk}))
         self.assertEqual(res_detail_ok.status_code, 200)
-        self.assertContains(res_detail_ok, "Linha do Tempo Operacional")
+        self.assertNotContains(res_detail_ok, "Linha do Tempo Operacional")
+        self.assertContains(res_detail_ok, "Indicadores Operacionais do Período")
         self.assertContains(res_detail_ok, "Matriz")
 
 
@@ -1983,7 +1982,7 @@ class Spec06AShiftsAndTargetsTestCase(TestCase):
         res_dash = self.client.get(reverse("production:dashboard"))
         self.assertEqual(res_dash.status_code, 200)
         self.assertContains(res_dash, "Turno Único")
-        self.assertContains(res_dash, "Meta Turno:")
+        self.assertContains(res_dash, "Sem configuração")
 
         res_detail = self.client.get(reverse("production:machine_detail", kwargs={"pk": self.config.pk}))
         self.assertEqual(res_detail.status_code, 200)
@@ -2096,7 +2095,7 @@ class Spec06BCavityDowntimeTestCase(TestCase):
         self.client.force_login(self.user_leader)
         res = self.client.get(reverse("production:dashboard"))
         self.assertEqual(res.status_code, 200)
-        self.assertContains(res, "Cavidades Paradas")
+        self.assertNotContains(res, "Cavidades Paradas")
         self.assertEqual(res.context["cavidades_paradas_count"], 1)
 
 
@@ -2344,7 +2343,7 @@ class Spec06EParameterAnomaliesTestCase(TestCase):
         self.assertEqual(anom.ultimo_valor, 177.0)
 
     def test_machine_detail_renders_anomalies_and_notice(self):
-        """Verifica se o template machine_detail.html renderiza anomalias ativas e o aviso de precisão temporal (60s)."""
+        """Verifica se a seção de anomalias de parâmetros de processo não aparece mais no template machine_detail.html."""
         ProductionParameterAnomalyEvent.objects.create(
             parameter_config=self.param_temp,
             machine_config=self.config,
@@ -2358,9 +2357,8 @@ class Spec06EParameterAnomaliesTestCase(TestCase):
         self.client.force_login(self.user_leader)
         res = self.client.get(reverse("production:machine_detail", kwargs={"pk": self.config.pk}))
         self.assertEqual(res.status_code, 200)
-        self.assertContains(res, "Anomalias de Parâmetros de Processo")
-        self.assertContains(res, "Precisão temporal das anomalias vinculada ao intervalo de leitura do coletor (60s)")
-        self.assertContains(res, "Temperatura de Cura")
+        self.assertNotContains(res, "Anomalias de Parâmetros de Processo")
+        self.assertNotContains(res, "Precisão temporal das anomalias vinculada ao intervalo de leitura do coletor (60s)")
 
 
 class Spec06FIntegrationAndPerformanceTestCase(TestCase):
@@ -2425,13 +2423,14 @@ class Spec06FIntegrationAndPerformanceTestCase(TestCase):
         res = self.client.get(url)
         self.assertNotEqual(res.status_code, 200)
 
-    def test_dashboard_contains_link_to_cavity_detail(self):
-        """Testa se o dashboard contêm os links formatados para a nova rota cavity_detail."""
+    def test_cavity_detail_still_accessible_outside_bom_01_to_12_cards(self):
+        """A rota detalhada permanece acessível para configuração fora dos 12 cards BOM."""
         self.client.force_login(self.user_leader)
         res = self.client.get(reverse("production:dashboard"))
         self.assertEqual(res.status_code, 200)
         expected_href = reverse("production:cavity_detail", kwargs={"machine_id": self.config.id, "cavity_id": self.cavity1.id})
-        self.assertContains(res, expected_href)
+        self.assertNotContains(res, expected_href)
+        self.assertEqual(self.client.get(expected_href).status_code, 200)
 
 
 class Spec07ASeparacaoLimiteBladderEMetaTestCase(TestCase):
@@ -2500,8 +2499,8 @@ class Spec07ASeparacaoLimiteBladderEMetaTestCase(TestCase):
 
         dash_res = self.client.get(reverse("production:dashboard"))
         self.assertEqual(dash_res.status_code, 200)
-        self.assertContains(dash_res, "Limite Bladder:")
-        self.assertContains(dash_res, "Meta Turno:")
+        self.assertNotContains(dash_res, "Limite Bladder:")
+        self.assertContains(dash_res, "Produção — Prensas BOM")
 
         mach_res = self.client.get(reverse("production:machine_detail", kwargs={"pk": self.config.id}))
         self.assertEqual(mach_res.status_code, 200)
@@ -3474,9 +3473,9 @@ class ProductionMatrixUXImprovementTests(TestCase):
 
         # Confirmar nome canônico presente na resposta
         self.assertIn(self.cat29.nome_exibicao, content)
-        # Confirmar nova estrutura visual dos cards com Matriz e Lote em linhas separadas
-        self.assertIn("Matriz: <strong class=\"text-dark\">", content)
-        self.assertIn("Lote: <strong class=\"text-dark\">", content)
+        # A tela inicial mostra a matriz; o lote permanece no detalhe.
+        self.assertIn("Matriz:</span> <strong>", content)
+        self.assertNotIn("Lote: <strong", content)
 
 
 

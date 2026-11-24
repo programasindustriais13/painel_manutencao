@@ -1,764 +1,149 @@
 {% extends "production/base_production.html" %}
 
-{% block title %}Painel de Produção - Dashboard de Máquinas{% endblock %}
+{% block title %}Produção — Prensas BOM{% endblock %}
 
 {% block extra_css %}
 <style>
-    .kpi-card {
-        border-radius: 12px;
-        border: none;
-        transition: transform 0.2s ease, box-shadow 0.2s ease;
-    }
-    .kpi-card:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 6px 12px rgba(0,0,0,0.08);
-    }
-    .kpi-icon {
-        width: 48px;
-        height: 48px;
-        border-radius: 10px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 1.5rem;
-    }
-    
-    .machine-card {
-        border: 1px solid #e2e8f0;
-        border-radius: 12px;
-        background: #ffffff;
-        transition: all 0.2s ease;
-    }
-    .machine-card:hover {
-        border-color: #cbd5e1;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.05);
-    }
-
-    .badge-produzindo, .badge-normal, .badge-success {
-        background-color: #dcfce7;
-        color: #15803d;
-        border: 1px solid #bbf7d0;
-    }
-    .badge-parada, .badge-danger {
-        background-color: #fee2e2;
-        color: #b91c1c;
-        border: 1px solid #fecaca;
-    }
-    .badge-sem-comunicacao, .badge-indeterminado, .badge-secondary {
-        background-color: #f1f5f9;
-        color: #475569;
-        border: 1px solid #e2e8f0;
-    }
-    .badge-stale {
-        background-color: #fef3c7;
-        color: #b45309;
-        border: 1px solid #fde68a;
-    }
-
-    .cavity-bar {
-        height: 8px;
-        border-radius: 4px;
-        background-color: #e2e8f0;
-        overflow: hidden;
-    }
-    .cavity-fill {
-        height: 100%;
-        border-radius: 4px;
-        transition: width 0.3s ease;
-    }
-
-    .global-widget {
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-    }
-
-    .filter-btn {
-        font-weight: 500;
-        border-radius: 20px;
-        padding: 6px 18px;
-        border: 1px solid #cbd5e1;
-        background: #ffffff;
-        color: #475569;
-        transition: all 0.2s ease;
-    }
-    .filter-btn:hover {
-        background: #f1f5f9;
-        color: #0f172a;
-    }
-    .filter-btn.active {
-        background: #0ea5e9;
-        color: #ffffff;
-        border-color: #0ea5e9;
-        font-weight: 600;
-    }
+    .press-card { border: 1px solid #d9e2ec; border-radius: 14px; background: #fff; }
+    .cavity-card { border: 1px solid #d9e2ec; border-radius: 10px; background: #f8fafc; }
+    .cavity-card.stopped { border-color: #f1b0b7; background: #fff7f7; }
+    .cavity-card.unconfigured { background: #f3f4f6; }
+    .cavity-actions summary { cursor: pointer; color: #0b6584; font-weight: 600; }
+    .cavity-actions summary:focus-visible { outline: 2px solid #0b6584; outline-offset: 2px; }
+    .cavity-actions form { border-top: 1px solid #d9e2ec; margin-top: .6rem; padding-top: .6rem; }
+    .cavity-actions label { font-size: .85rem; font-weight: 600; }
+    .cavity-actions textarea { min-height: 62px; }
+    .press-title { letter-spacing: .01em; }
+    .press-meta { font-size: .87rem; }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid px-3 px-md-4">
-    <!-- Header Title and Status -->
-    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center mb-4 gap-2">
+<div class="container-fluid px-3 px-md-4 py-3">
+    <header class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
         <div>
-            <h2 class="fw-bold text-dark mb-1">
-                <i class="bi bi-speedometer2 text-info me-2"></i>Painel de Estado Atual de Produção
-            </h2>
-            <p class="text-muted mb-0 small">
-                Monitoramento de telemetria em tempo real conectado ao Scada-LTS
-            </p>
+            <h1 class="h3 fw-bold text-dark mb-1">Produção — Prensas BOM</h1>
+            <p class="text-muted mb-0">Estado das prensas e produção do turno atual.</p>
         </div>
-        <div class="d-flex align-items-center gap-2">
+        <div class="text-md-end small text-muted">
             {% if active_shift and active_shift.has_shifts %}
-            <span class="badge bg-primary px-3 py-2 fs-7 rounded-pill" title="Turno Ativo">
-                <i class="bi bi-clock-history me-1"></i> {{ active_shift.nome }} ({{ active_shift.horario_inicial_str }} - {{ active_shift.horario_final_str }})
-            </span>
-            {% endif %}
-            {% if scada_offline %}
-            <span class="badge bg-danger px-3 py-2 fs-7 rounded-pill">
-                <i class="bi bi-wifi-off me-1"></i> Scada Offline
-            </span>
+            <div class="fw-semibold text-dark">{{ active_shift.nome }} · {{ active_shift.horario_inicial_str }}–{{ active_shift.horario_final_str }}</div>
             {% else %}
-            <span class="badge bg-success px-3 py-2 fs-7 rounded-pill">
-                <i class="bi bi-wifi me-1"></i> Scada Online
-            </span>
+            <div>Sem turno ativo</div>
             {% endif %}
-            <span class="text-muted small">
-                <i class="bi bi-clock me-1"></i> {{ last_updated_str }}
-            </span>
+            <div>Atualizado em {{ last_updated_str }}</div>
         </div>
-    </div>
+    </header>
 
-    <!-- Alert Banner when Scada Offline -->
     {% if scada_offline %}
-    <div class="alert alert-warning border-0 shadow-sm rounded-3 py-3 mb-4 d-flex align-items-center">
-        <i class="bi bi-exclamation-triangle-fill fs-4 me-3 text-warning"></i>
-        <div>
-            <strong class="d-block">Sem Comunicação com o Scada-LTS</strong>
-            <span class="small text-dark">
-                Não foi possível consultar os valores em tempo real. As máquinas permanecem listadas em estado "Sem comunicação" sem afetar o módulo de Manutenção.
-            </span>
-        </div>
+    <div class="alert alert-warning py-2" role="alert">
+        <strong>Sem comunicação com o SCADA-LTS.</strong> As leituras operacionais podem estar indisponíveis.
     </div>
     {% endif %}
-
-    <!-- Alert Banner when Active Bladder Setup Mismatch -->
     {% if active_mismatch_events %}
-    <div class="alert alert-danger border-0 shadow-sm rounded-3 py-3 mb-4">
-        <div class="d-flex align-items-center mb-2">
-            <i class="bi bi-exclamation-octagon-fill fs-4 me-2 text-danger"></i>
-            <strong class="fs-6">Alerta de Incompatibilidade de Setup de Bladder ({{ mismatch_count }} cavidade(s) com divergência)</strong>
-        </div>
-        <div class="d-flex flex-column gap-2 ms-md-4 ps-md-1">
-            {% for ev in active_mismatch_events %}
-            <div class="fs-7 text-dark bg-white p-2 rounded border border-danger-subtle d-flex justify-content-between align-items-center flex-wrap gap-2">
-                <div>
-                    <strong class="text-danger">{{ ev.machine_name_snapshot }} — {{ ev.cavity_name_snapshot }}:</strong>
-                    Matriz instalada <strong>{{ ev.matriz_nome_snapshot }}</strong> está operando com Bladder <strong>{{ ev.codigo_bla_instalado }}</strong> (Autorizado: <span class="badge bg-success-subtle text-success">{{ ev.bladders_esperados_snapshot }}</span>).
-                    {% if ev.passadas_produzidas_em_divergencia > 0 %}
-                    <span class="badge bg-danger ms-2">{{ ev.passadas_produzidas_em_divergencia }} passadas produzidas sob divergência</span>
-                    {% endif %}
-                </div>
-                <a href="{% url 'production:bladder_list' %}?prensa_id={{ ev.cavity_config.machine_config.machine.id }}" class="btn btn-sm btn-danger px-3 py-1">
-                    Verificar Bladders
-                </a>
-            </div>
-            {% endfor %}
-        </div>
+    <div class="alert alert-danger py-2" role="alert">
+        <strong>Alerta de segurança:</strong> {{ mismatch_count }} cavidade{{ mismatch_count|pluralize }} com divergência de setup de Bladder.
+        <a href="{% url 'production:bladder_list' %}" class="alert-link">Verificar Bladders</a>
     </div>
     {% endif %}
 
-    <!-- KPI Summary Row -->
-    <div class="row g-2 g-md-3 mb-4">
-        <div class="col-6 col-md-4 col-xl">
-            <div class="card kpi-card shadow-sm p-3 bg-white h-100">
-                <div class="d-flex align-items-center">
-                    <div class="kpi-icon bg-info-subtle text-info me-3">
-                        <i class="bi bi-cpu"></i>
-                    </div>
-                    <div>
-                        <div class="text-muted small fw-medium">Total de Máquinas</div>
-                        <div class="fs-3 fw-bold text-dark" id="kpi-total">{{ total_count }}</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="col-6 col-md-4 col-xl">
-            <div class="card kpi-card shadow-sm p-3 bg-white h-100">
-                <div class="d-flex align-items-center">
-                    <div class="kpi-icon bg-success-subtle text-success me-3">
-                        <i class="bi bi-play-circle-fill"></i>
-                    </div>
-                    <div>
-                        <div class="text-muted small fw-medium">Produzindo</div>
-                        <div class="fs-3 fw-bold text-success" id="kpi-produzindo">{{ produzindo_count }}</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="col-6 col-md-4 col-xl">
-            <div class="card kpi-card shadow-sm p-3 bg-white h-100">
-                <div class="d-flex align-items-center">
-                    <div class="kpi-icon bg-danger-subtle text-danger me-3">
-                        <i class="bi bi-pause-circle-fill"></i>
-                    </div>
-                    <div>
-                        <div class="text-muted small fw-medium">Paradas</div>
-                        <div class="fs-3 fw-bold text-danger" id="kpi-paradas">{{ paradas_count }}</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="col-6 col-md-4 col-xl">
-            <div class="card kpi-card shadow-sm p-3 bg-white h-100 border-warning cursor-pointer" id="kpi-card-cavidades-paradas" style="cursor: pointer;">
-                <div class="d-flex align-items-center">
-                    <div class="kpi-icon bg-warning-subtle text-warning me-3">
-                        <i class="bi bi-grid-3x3-gap-fill"></i>
-                    </div>
-                    <div>
-                        <div class="text-muted small fw-medium">Cavidades Paradas</div>
-                        <div class="fs-3 fw-bold text-warning" id="kpi-cavidades-paradas">{{ cavidades_paradas_count }}</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="col-6 col-md-4 col-xl">
-            <div class="card kpi-card shadow-sm p-3 bg-white h-100">
-                <div class="d-flex align-items-center">
-                    <div class="kpi-icon bg-secondary-subtle text-secondary me-3">
-                        <i class="bi bi-dash-circle"></i>
-                    </div>
-                    <div>
-                        <div class="text-muted small fw-medium">Sem Comunicação</div>
-                        <div class="fs-3 fw-bold text-secondary" id="kpi-sem-comunicacao">{{ sem_comunicacao_count }}</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    <!-- Card de Acesso: Relatórios de Máquinas (Análise Histórica) -->
-    <div class="card border-0 shadow-sm rounded-3 p-3 bg-white mb-4" style="border-left: 4px solid #D19C3E !important;">
-        <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-            <div class="d-flex align-items-center gap-3">
-                <div class="kpi-icon bg-warning-subtle text-warning-emphasis shadow-sm" style="width: 52px; height: 52px; border-radius: 12px; font-size: 1.6rem; background: rgba(209, 156, 62, 0.15) !important; color: #B8842E !important;">
-                    <i class="bi bi-file-earmark-bar-graph-fill"></i>
-                </div>
-                <div>
-                    <div class="d-flex align-items-center gap-2">
-                        <h5 class="fw-bold mb-0 text-dark">Relatórios de Máquinas</h5>
-                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-8 rounded-pill">Histórico &amp; Exportações</span>
-                    </div>
-                    <span class="text-muted small">
-                        Consulte históricos, gráficos e exportações por equipamento.
-                    </span>
-                </div>
-            </div>
-            <div>
-                <a href="{% url 'production:machine_reports_hub' %}" class="btn btn-primary-custom btn-sm rounded-pill px-4 py-2 shadow-sm fw-semibold d-flex align-items-center gap-2">
-                    <i class="bi bi-grid-fill"></i>
-                    <span>Acessar relatórios</span>
-                    <i class="bi bi-arrow-right"></i>
-                </a>
-            </div>
-        </div>
-    </div>
-
-    <!-- PCP Turn Production Plan Summary Card (SPEC 07C / Phase 7) -->
-    <div class="card border-0 shadow-sm rounded-3 p-3 bg-white mb-4">
-        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-            <div>
-                <h5 class="fw-bold mb-0 text-dark">
-                    <i class="bi bi-calendar-check text-primary me-2"></i>PLANO DO TURNO — PCP
-                </h5>
-                <span class="text-muted small">
-                    {{ pcp_plan_summary.total_metas }} meta(s) cadastrada(s) | {{ pcp_plan_summary.em_producao_count }} em produção | {{ pcp_plan_summary.aguardando_count }} aguardando instalação
-                </span>
-            </div>
-            <div>
-                <a href="{% url 'production:shift_plan' %}" class="btn btn-outline-primary btn-sm rounded-pill px-3 shadow-sm fw-semibold">
-                    <i class="bi bi-gear me-1"></i>Gerenciar plano do turno
-                </a>
-            </div>
-        </div>
-
-        <div class="row g-3 mb-3">
-            <div class="col-6 col-md-3">
-                <div class="p-3 border rounded-3 bg-light text-center">
-                    <span class="d-block text-muted small"><i class="bi bi-bullseye me-1"></i>Meta Total</span>
-                    <strong class="fs-4 text-dark d-block mt-1">{{ pcp_plan_summary.meta_total }} pneus</strong>
-                </div>
-            </div>
-            <div class="col-6 col-md-3">
-                <div class="p-3 border rounded-3 bg-light text-center">
-                    <span class="d-block text-muted small"><i class="bi bi-check-circle me-1"></i>Produzido</span>
-                    <strong class="fs-4 text-success d-block mt-1">{{ pcp_plan_summary.produzido_total }} pneus</strong>
-                </div>
-            </div>
-            <div class="col-6 col-md-3">
-                <div class="p-3 border rounded-3 bg-light text-center">
-                    <span class="d-block text-muted small"><i class="bi bi-hourglass-split me-1"></i>Restante</span>
-                    <strong class="fs-4 text-warning d-block mt-1">{{ pcp_plan_summary.restante_total }} pneus</strong>
-                </div>
-            </div>
-            <div class="col-6 col-md-3">
-                <div class="p-3 border rounded-3 bg-light text-center">
-                    <span class="d-block text-muted small"><i class="bi bi-pie-chart me-1"></i>Cumprimento</span>
-                    <strong class="fs-4 text-primary d-block mt-1">{{ pcp_plan_summary.cumprimento_percent }}%</strong>
-                </div>
-            </div>
-        </div>
-
-        {% if pcp_plan_summary.metas_resumidas %}
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0 fs-8">
-                <thead class="table-light">
-                    <tr>
-                        <th>Prioridade</th>
-                        <th>Modelo (SCADA)</th>
-                        <th>Destino</th>
-                        <th>Meta</th>
-                        <th>Produzido</th>
-                        <th>Restante</th>
-                        <th>Situação</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for m in pcp_plan_summary.metas_resumidas %}
-                    <tr>
-                        <td><span class="badge bg-light text-dark border">P{{ m.priority }}</span></td>
-                        <td><strong class="text-dark">{{ m.modelo }}</strong> <small class="text-muted">[{{ m.codigo_scada }}]</small></td>
-                        <td>{{ m.destino }}</td>
-                        <td class="fw-bold">{{ m.meta }}</td>
-                        <td class="text-success fw-bold">{{ m.produzido }}</td>
-                        <td class="text-warning fw-bold">{{ m.restante }}</td>
-                        <td>
-                            {% if m.status_code == 'EM_PRODUCAO' or m.status_code == 'ATIVO' %}
-                            <span class="badge bg-primary rounded-pill">Em Produção</span>
-                            {% elif m.status_code == 'PLANEJADA' or m.status_code == 'AGUARDANDO_INSTALACAO' %}
-                            <span class="badge bg-warning text-dark rounded-pill">Aguardando Instalação</span>
-                            {% else %}
-                            <span class="badge bg-success rounded-pill">{{ m.situacao }}</span>
-                            {% endif %}
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-        {% else %}
-        <div class="p-3 border rounded text-center text-muted fs-8">
-            <i class="bi bi-info-circle me-1"></i>Nenhuma meta de produção cadastrada para o turno corrente.
-        </div>
-        {% endif %}
-    </div>
-
-    <!-- Global Parameters & Alarms Row -->
-    <div class="row g-3 mb-4">
-
-        <!-- Parâmetros Globais -->
-        <div class="col-12 col-lg-8">
-            <div class="card border-0 shadow-sm rounded-3 p-3 bg-white h-100">
-                <div class="d-flex align-items-center mb-3">
-                    <i class="bi bi-sliders text-info fs-5 me-2"></i>
-                    <h6 class="fw-bold mb-0">Parâmetros Globais da Planta</h6>
-                </div>
-                <div class="row g-2">
-                    {% for param in global_parameters %}
-                    <div class="col-6 col-md-3">
-                        <div class="global-widget p-2 text-center">
-                            <span class="d-block text-muted small text-truncate" title="{{ param.nome }}">{{ param.nome }}</span>
-                            <span class="fs-5 fw-bold text-dark">{{ param.valor }}</span>
-                            <span class="small text-muted">{{ param.unidade }}</span>
-                            {% if param.is_stale %}
-                            <span class="badge bg-warning text-dark d-block mt-1 small">Desatualizado</span>
-                            {% endif %}
-                        </div>
-                    </div>
-                    {% empty %}
-                    <div class="col-12 text-muted small py-2">Nenhum parâmetro global cadastrado.</div>
-                    {% endfor %}
-                </div>
-            </div>
-        </div>
-
-        <!-- Alarmes Globais -->
-        <div class="col-12 col-lg-4">
-            <div class="card border-0 shadow-sm rounded-3 p-3 bg-white h-100">
-                <div class="d-flex align-items-center mb-3">
-                    <i class="bi bi-bell-fill text-warning fs-5 me-2"></i>
-                    <h6 class="fw-bold mb-0">Alarmes Globais</h6>
-                </div>
-                <div class="d-flex flex-column gap-2">
-                    {% for alarm in global_alarms %}
-                    <div class="d-flex align-items-center justify-content-between p-2 rounded border bg-light">
-                        <span class="fw-medium small text-dark">{{ alarm.nome }}</span>
-                        <span class="badge bg-{{ alarm.badge_class }} px-2 py-1 small">
-                            {{ alarm.status_label }}
-                        </span>
-                    </div>
-                    {% empty %}
-                    <div class="text-muted small py-2">Nenhum alarme global cadastrado.</div>
-                    {% endfor %}
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Card Geral das Matrizes em Uso -->
-    <div class="card border-0 shadow-sm rounded-3 p-3 mb-4 bg-white">
-        <div class="d-flex align-items-center mb-3">
-            <i class="bi bi-bounding-box-circles text-primary fs-4 me-2"></i>
-            <h5 class="fw-bold mb-0 text-dark">Matrizes em Uso</h5>
-        </div>
-
-        <!-- A) RESUMO ATUAL DAS MATRIZES -->
-        <div class="mb-4">
-            <h6 class="fw-bold text-secondary mb-2 small text-uppercase tracking-wider">
-                <i class="bi bi-pie-chart me-1"></i>Resumo Atual por Matriz
-            </h6>
-            <div class="row g-2">
-                {% for item in matrix_summary %}
-                <div class="col-12 col-sm-6 col-md-4 col-xl-3">
-                    <div class="p-3 border rounded-3 {% if not item.is_informada %}bg-light border-warning{% else %}bg-white{% endif %} shadow-sm">
-                        <div class="d-flex justify-content-between align-items-center mb-2">
-                            <span class="fw-bold fs-6 text-dark">
-                                <i class="bi bi-bounding-box text-primary me-1"></i>{{ item.label }}
-                            </span>
-                            <span class="badge bg-primary rounded-pill px-2 py-1">Total: {{ item.total }}</span>
-                        </div>
-                        <div class="d-flex flex-wrap gap-1 fs-8">
-                            <span class="badge bg-success-subtle text-success border border-success-subtle">Normais: {{ item.normais }}</span>
-                            <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Paradas: {{ item.paradas }}</span>
-                            {% if item.indeterminadas > 0 %}
-                            <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle">Indeterminadas: {{ item.indeterminadas }}</span>
-                            {% endif %}
-                        </div>
-                    </div>
-                </div>
-                {% empty %}
-                <div class="col-12 text-muted small py-2">Nenhuma matriz em uso registrada.</div>
-                {% endfor %}
-            </div>
-        </div>
-
-        <!-- B) HISTÓRICO DE MATRIZES -->
-        <div class="pt-3 border-top">
-            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center mb-3 gap-2">
-                <h6 class="fw-bold text-secondary mb-0 small text-uppercase tracking-wider">
-                    <i class="bi bi-clock-history me-1"></i>Histórico de Matrizes
-                </h6>
-                <form method="get" action="." class="d-flex flex-wrap align-items-center gap-2">
-                    <div class="btn-group btn-group-sm" role="group">
-                        <a href="?periodo=hoje" class="btn btn-outline-secondary {% if matrix_filters.periodo_ativo == 'hoje' %}active{% endif %}">Hoje</a>
-                        <a href="?periodo=7d" class="btn btn-outline-secondary {% if matrix_filters.periodo_ativo == '7d' %}active{% endif %}">Últimos 7 dias</a>
-                        <a href="?periodo=30d" class="btn btn-outline-secondary {% if matrix_filters.periodo_ativo == '30d' %}active{% endif %}">Últimos 30 dias</a>
-                    </div>
-                    <input type="date" name="data_inicio" class="form-control form-control-sm" value="{{ matrix_filters.data_inicio_str }}" style="width: auto;">
-                    <input type="date" name="data_final" class="form-control form-control-sm" value="{{ matrix_filters.data_final_str }}" style="width: auto;">
-                    <button type="submit" class="btn btn-primary btn-sm fw-semibold">Aplicar</button>
-                    <a href="{% url 'production:dashboard' %}" class="btn btn-outline-secondary btn-sm">Limpar</a>
-                </form>
-            </div>
-
-            {% if matrix_history_error %}
-            <div class="alert alert-warning border-0 shadow-sm py-2 px-3 mb-3 small d-flex align-items-center">
-                <i class="bi bi-exclamation-triangle-fill me-2 text-warning fs-6"></i>
-                <span>{{ matrix_history_error }}</span>
-            </div>
-            {% endif %}
-
-            <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0 fs-7">
-                    <thead class="table-light">
-                        <tr>
-                            <th>Máquina</th>
-                            <th>Cavidade</th>
-                            <th>Matriz</th>
-                            <th>Data/Hora Inicial</th>
-                            <th>Data/Hora Final</th>
-                            <th>Duração</th>
-                            <th>Situação</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for h in matrix_history %}
-                        <tr class="{% if h.is_open %}table-success-subtle fw-medium{% endif %}">
-                            <td class="fw-bold text-dark">{{ h.maquina_nome }}</td>
-                            <td>{{ h.cavidade_nome }}</td>
-                            <td class="fw-bold text-primary">{{ h.matriz_value }}</td>
-                            <td>{{ h.started_at|date:"d/m/Y H:i:s" }}</td>
-                            <td>
-                                {% if h.ended_at %}
-                                {{ h.ended_at|date:"d/m/Y H:i:s" }}
-                                {% else %}
-                                <span class="text-success fw-bold">(Em uso)</span>
-                                {% endif %}
-                            </td>
-                            <td class="fw-semibold text-dark">{{ h.duracao_str }}</td>
-                            <td>
-                                <span class="badge bg-{{ h.situacao_badge }} px-2 py-1">
-                                    {{ h.situacao_label }}
-                                </span>
-                            </td>
-                        </tr>
-                        {% empty %}
-                        <tr>
-                            <td colspan="7" class="text-center py-4 text-muted">
-                                <i class="bi bi-inbox fs-4 d-block mb-1"></i>
-                                Nenhum histórico encontrado para o período selecionado.
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </div>
-
-
-    <!-- Search and Quick Filter Controls -->
-    <div class="card border-0 shadow-sm rounded-3 p-3 mb-4 bg-white">
-        <div class="row g-3 align-items-center">
-            <div class="col-12 col-md-5">
-                <div class="input-group">
-                    <span class="input-group-text bg-light border-end-0">
-                        <i class="bi bi-search text-muted"></i>
-                    </span>
-                    <input type="text" id="machine-search-input" class="form-control border-start-0 bg-light" placeholder="Buscar por nome da máquina ou setor...">
-                </div>
-            </div>
-            <div class="col-12 col-md-7">
-                <div class="d-flex flex-wrap gap-2 justify-content-md-end" id="filter-tabs">
-                    <button type="button" class="filter-btn active" data-filter="all">Todas ({{ total_count }})</button>
-                    <button type="button" class="filter-btn" data-filter="PRODUZINDO">Produzindo ({{ produzindo_count }})</button>
-                    <button type="button" class="filter-btn" data-filter="PARADA">Paradas ({{ paradas_count }})</button>
-                    <button type="button" class="filter-btn" data-filter="CAVIDADES_PARADAS">Cavidades Paradas ({{ cavidades_paradas_count }})</button>
-                    <button type="button" class="filter-btn" data-filter="SEM_COMUNICACAO">Sem Comunicação ({{ sem_comunicacao_count }})</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Machine Cards Grid -->
-    <div class="row g-3" id="machine-cards-container">
+    <div class="row g-3">
         {% for m in machines %}
-        <div class="col-12 col-md-6 col-xl-4 machine-card-wrapper" 
-             data-name="{{ m.nome|lower }}" 
-             data-setor="{{ m.setor|lower }}" 
-             data-state="{{ m.state }}"
-             data-has-stopped-cavities="{% if m.tem_cavidade_parada %}true{% else %}false{% endif %}">
-            <div class="machine-card p-3 h-100 d-flex flex-column justify-content-between shadow-sm">
-                <div>
-                    <!-- Machine Header -->
-                    <div class="d-flex justify-content-between align-items-start mb-2">
-                        <div>
-                            <h5 class="fw-bold mb-0 text-dark">{{ m.nome }}</h5>
-                            <span class="text-muted small"><i class="bi bi-diagram-3 me-1"></i>Setor: {{ m.setor }}</span>
+        <div class="col-12 col-lg-6 col-xxl-4">
+            <section class="press-card p-3 h-100 shadow-sm" aria-label="{{ m.nome }}">
+                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                    <div>
+                        <h2 class="h5 press-title fw-bold mb-1">{{ m.nome }}</h2>
+                        <span class="press-meta text-muted">Tempo no estado: {{ m.tempo_decorrido_str|default:"—" }}</span>
+                    </div>
+                    <span class="badge {% if m.state == 'PRODUZINDO' %}text-bg-success{% elif m.state == 'PARADA' %}text-bg-danger{% else %}text-bg-secondary{% endif %}">
+                        {{ m.state_label }}
+                    </span>
+                </div>
+                {% if m.is_stale and not m.nao_configurado %}
+                <p class="small text-warning-emphasis mb-2">Dados desatualizados</p>
+                {% endif %}
+                {% if m.nao_configurado %}
+                <p class="small text-muted mb-2">Aguardando configuração dos pontos da prensa.</p>
+                {% endif %}
+                {% if m.state == 'PARADA' and m.motivo_geral %}
+                <p class="small text-danger mb-2"><strong>Motivo da parada:</strong> {{ m.motivo_geral }}</p>
+                {% endif %}
+
+                <div class="d-grid gap-2">
+                    {% for cav in m.cavidades %}
+                    <div class="cavity-card p-2 {% if cav.status_code == 'PARADA' %}stopped{% endif %} {% if cav.nao_configurado %}unconfigured{% endif %}">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-1">
+                            <strong>{{ cav.nome }}</strong>
+                            <span class="badge {% if cav.status_code == 'PARADA' %}text-bg-danger{% elif cav.status_code == 'NORMAL' %}text-bg-success{% else %}text-bg-secondary{% endif %}">{{ cav.status_label }}</span>
                         </div>
-                        <div class="d-flex flex-column align-items-end gap-1">
-                            <span class="badge badge-{{ m.badge_class|lower }} px-3 py-1 rounded-pill fw-semibold fs-7">
-                                {% if m.state == 'PRODUZINDO' %}
-                                <i class="bi bi-play-circle-fill me-1"></i>
-                                {% elif m.state == 'PARADA' %}
-                                <i class="bi bi-pause-circle-fill me-1"></i>
-                                {% else %}
-                                <i class="bi bi-dash-circle me-1"></i>
-                                {% endif %}
-                                {{ m.state_label }}
-                            </span>
-                            {% if m.is_stale %}
-                            <span class="badge badge-stale px-2 py-1 rounded-pill small" title="Dado sem atualização há mais de {{ m.stale_limit_seconds }}s">
-                                <i class="bi bi-exclamation-triangle me-1"></i> Desatualizado
-                            </span>
+                        {% if cav.nao_configurado %}
+                        <p class="small text-muted mb-0 mt-1">Aguardando cadastro da cavidade e seus XIDs.</p>
+                        {% else %}
+                        <div class="small mt-1"><span class="text-muted">Matriz:</span> <strong>{{ cav.matriz_nome }}</strong></div>
+                        {% if cav.matriz_origem and cav.matriz_origem != 'SCADA' %}
+                        <div class="small text-muted">Origem: {{ cav.matriz_origem }}</div>
+                        {% endif %}
+                        <div class="small mt-1"><span class="text-muted">Produção do turno:</span> <strong>{{ cav.producao_turno }} pneus</strong></div>
+                        <div class="small">
+                            <span class="text-muted">Meta do turno:</span>
+                            {% if cav.meta_definida %}
+                            <strong>{{ cav.meta_turno }} pneus</strong>
+                            {% if cav.meta_origem %}<span class="text-muted">({{ cav.meta_origem }})</span>{% endif %}
+                            <span class="fw-semibold ms-1">{{ cav.percentual_turno }}%</span>
+                            {% else %}
+                            <strong>Não definida</strong>
                             {% endif %}
                         </div>
-                    </div>
-
-                    <!-- Status Details -->
-                    <div class="p-2 rounded bg-light mb-3">
-                        <div class="d-flex justify-content-between small text-muted mb-1">
-                            <span><i class="bi bi-clock-history me-1"></i>Tempo no estado:</span>
-                            <strong class="text-dark">{{ m.tempo_decorrido_str }}</strong>
-                        </div>
-                        {% if m.state == 'PARADA' and m.motivo_geral %}
-                        <div class="d-flex justify-content-between small text-muted mb-1">
-                            <span><i class="bi bi-exclamation-circle me-1"></i>Motivo geral:</span>
-                            <span class="fw-semibold text-danger">{{ m.motivo_geral }}</span>
+                        {% if cav.status_code == 'PARADA' and cav.motivo_parada %}
+                        <div class="small text-danger mt-1"><strong>Motivo:</strong> {{ cav.motivo_parada }}</div>
+                        {% endif %}
+                        <div class="d-flex flex-wrap gap-3 mt-2 small">
+                            <a href="{% url 'production:cavity_detail' machine_id=m.id cavity_id=cav.id %}">Detalhes da cavidade</a>
+                            {% if can_edit_matrix %}
+                            <details class="cavity-actions">
+                                <summary>Corrigir matriz</summary>
+                                <form method="post" action="{% url 'production:matrix_correct' cavity_id=cav.id %}">
+                                    {% csrf_token %}
+                                    <label for="matrix-{{ cav.id }}">Nova matriz</label>
+                                    <select id="matrix-{{ cav.id }}" name="matrix_catalog_id" class="form-select form-select-sm mb-2" required>
+                                        <option value="">Selecione no catálogo</option>
+                                        {% for matrix in matrix_catalog_options %}
+                                        <option value="{{ matrix.id }}" {% if matrix.id == cav.matriz_id %}selected{% endif %}>{{ matrix.nome_exibicao|default:matrix.nome_scada|default:matrix.codigo }}</option>
+                                        {% endfor %}
+                                    </select>
+                                    <label for="matrix-reason-{{ cav.id }}">Motivo da correção</label>
+                                    <textarea id="matrix-reason-{{ cav.id }}" name="motivo" class="form-control form-control-sm mb-2" required></textarea>
+                                    <button type="submit" class="btn btn-sm btn-primary">Salvar matriz</button>
+                                </form>
+                            </details>
+                            {% endif %}
+                            {% if can_edit_target and active_shift.has_shifts %}
+                            <details class="cavity-actions">
+                                <summary>Alterar meta</summary>
+                                <form method="post" action="{% url 'production:shift_target_set' cavity_id=cav.id %}">
+                                    {% csrf_token %}
+                                    <label for="target-{{ cav.id }}">Meta deste turno (pneus)</label>
+                                    <input id="target-{{ cav.id }}" type="number" min="1" step="1" name="planned_quantity" class="form-control form-control-sm mb-2" value="{% if cav.meta_definida %}{{ cav.meta_turno }}{% endif %}" required>
+                                    <label for="target-reason-{{ cav.id }}">Motivo da alteração</label>
+                                    <textarea id="target-reason-{{ cav.id }}" name="motivo" class="form-control form-control-sm mb-2" required></textarea>
+                                    <button type="submit" class="btn btn-sm btn-primary">Salvar meta</button>
+                                </form>
+                            </details>
+                            {% endif %}
                         </div>
                         {% endif %}
-                        {% if m.abertura %}
-                        <div class="d-flex justify-content-between small text-muted">
-                            <span><i class="bi bi-door-open me-1"></i>Abertura:</span>
-                            <span class="fw-semibold text-dark">{{ m.abertura }}</span>
-                        </div>
-                        {% endif %}
                     </div>
-
-                    <!-- Banner de Alerta: Prensa Parada há mais de 5 minutos -->
-                    {% if m.alerta_parada_5min %}
-                    <div class="alert alert-danger border-danger shadow-sm p-2 mb-3 rounded-3 d-flex align-items-start">
-                        <i class="bi bi-exclamation-octagon-fill fs-5 me-2 text-danger flex-shrink-0 mt-1"></i>
-                        <div>
-                            <strong class="d-block text-danger small fw-bold mb-1">Alerta: Prensa parada há mais de 5 minutos!</strong>
-                            <span class="small text-dark d-block">
-                                {% if m.motivo_prensa_pendente %}
-                                <span class="badge bg-danger text-white me-1">Motivo da prensa não informado</span>
-                                {% endif %}
-                                Verifique o motivo da parada e solicite ao operador que registre o motivo da máquina.
-                            </span>
-                        </div>
-                    </div>
-                    {% endif %}
-
-                    <!-- Cavities Breakdown -->
-                    {% if m.cavidades %}
-                    <div class="mb-3">
-                        <div class="d-flex justify-content-between align-items-center mb-2">
-                            <span class="fw-semibold small text-secondary"><i class="bi bi-grid me-1"></i>Cavidades</span>
-                        </div>
-                        <div class="d-flex flex-column gap-2">
-                            {% for cav in m.cavidades %}
-                            <a href="{% url 'production:cavity_detail' machine_id=m.id cavity_id=cav.id %}" class="text-decoration-none text-dark d-block p-2 border rounded bg-white small {% if cav.status_code == 'PARADA' %}border-danger bg-danger-subtle{% endif %}" title="Clique para ver detalhes completos da cavidade {{ cav.nome }}">
-                                <div class="d-flex justify-content-between align-items-center mb-1">
-                                    <div class="d-flex align-items-center gap-1">
-                                        <span class="fw-bold text-dark">{{ cav.nome }}</span>
-                                        <span class="badge badge-{{ cav.badge_class|lower }} px-2 py-0 fs-8">
-                                            {{ cav.status_label }}
-                                        </span>
-                                    </div>
-                                    <span class="fw-bold text-primary">{{ cav.producao }} / {{ cav.meta }} ({{ cav.percentual }}%)</span>
-                                </div>
-                                <div class="text-muted fs-8 mb-1 text-break">
-                                    <i class="bi bi-bounding-box me-1"></i>Matriz: <strong class="text-dark">{{ cav.matriz_nome }}</strong>
-                                </div>
-                                <div class="text-muted fs-8 mb-1 text-break">
-                                    <i class="bi bi-box-seam me-1"></i>Lote: <strong class="text-dark">{{ cav.lote_display }}</strong>
-                                </div>
-                                <div class="d-flex justify-content-between align-items-center text-muted fs-8 mb-1">
-                                    <span><i class="bi bi-shield-check me-1" title="Limite de Vida do Bladder (Scada)"></i>Limite Bladder: <strong class="text-dark">{{ cav.limite_bladder_str }}</strong></span>
-                                    <span><i class="bi bi-bullseye me-1"></i>Meta Turno{% if cav.is_pcp %} <span class="badge bg-primary-subtle text-primary border border-primary px-1 py-0 fs-9">PCP</span>{% endif %}: <strong class="text-dark">{{ cav.meta_turno }}</strong></span>
-                                </div>
-                                {% if cav.pcp_divergencia %}
-                                <div class="text-warning fs-9 mb-1" title="{{ cav.pcp_divergencia }}">
-                                    <i class="bi bi-exclamation-triangle-fill me-1"></i>{{ cav.pcp_divergencia }}
-                                </div>
-                                {% endif %}
-                                <div class="d-flex justify-content-between align-items-center text-muted fs-8 mb-1">
-                                    <span><i class="bi bi-check2-circle me-1"></i>Realiz. Turno: <strong class="text-dark">{{ cav.producao_turno }}</strong> (<span class="{% if cav.diferenca_meta_turno >= 0 %}text-success{% else %}text-danger{% endif %}">{{ cav.diferenca_meta_turno_str }}</span>)</span>
-                                </div>
-                                <div class="cavity-bar">
-                                    <div class="cavity-fill bg-info" style="width: {{ cav.percentual_turno_bar }}%;"></div>
-                                </div>
-                                {% if cav.status_code == 'PARADA' and cav.motivo_parada %}
-                                <div class="text-danger fw-semibold small mt-1">
-                                    <i class="bi bi-exclamation-triangle me-1"></i>Motivo: {{ cav.motivo_parada }} (Clique para ver detalhes)
-                                </div>
-                                {% endif %}
-                            </a>
-                            {% endfor %}
-                        </div>
-                    </div>
-                    {% endif %}
+                    {% endfor %}
                 </div>
-
-                <!-- Footer Timestamp e Botão de Detalhes -->
-                <div class="pt-2 border-top text-muted small d-flex justify-content-between align-items-center">
-                    <span>Ordem: #{{ m.ordem }}</span>
-                    <a href="{% url 'production:machine_detail' m.id %}" class="btn btn-sm btn-outline-info rounded-pill px-3 py-1 fw-medium">
-                        <i class="bi bi-clock-history me-1"></i> Detalhes & Histórico
-                    </a>
+                {% if m.id %}
+                <div class="mt-3 pt-2 border-top text-end">
+                    <a href="{% url 'production:machine_detail' pk=m.id %}" class="btn btn-sm btn-outline-secondary">Histórico da prensa</a>
                 </div>
-            </div>
-        </div>
-        {% empty %}
-        <div class="col-12 text-center py-5">
-            <div class="card p-5 border-0 shadow-sm rounded-3 bg-white">
-                <i class="bi bi-inbox fs-1 text-muted mb-3"></i>
-                <h5 class="fw-bold text-dark">Nenhuma máquina configurada para produção.</h5>
-                <p class="text-muted small">Cadastre as configurações de máquinas e XIDs no Admin do sistema.</p>
-            </div>
+                {% endif %}
+            </section>
         </div>
         {% endfor %}
     </div>
-
-    <!-- Empty Search State Message -->
-    <div id="no-search-results" class="text-center py-5 d-none">
-        <i class="bi bi-search fs-1 text-muted mb-3"></i>
-        <h5 class="fw-bold text-dark">Nenhuma máquina encontrada.</h5>
-        <p class="text-muted small">Tente alterar o termo de busca ou o filtro de status selecionado.</p>
-    </div>
 </div>
-{% endblock %}
-
-{% block extra_js %}
-<script>
-    document.addEventListener('DOMContentLoaded', function() {
-        const searchInput = document.getElementById('machine-search-input');
-        const filterBtns = document.querySelectorAll('.filter-btn');
-        const cards = document.querySelectorAll('.machine-card-wrapper');
-        const noResults = document.getElementById('no-search-results');
-
-        let currentFilter = 'all';
-        let currentSearch = '';
-
-        function updateVisibility() {
-            let visibleCount = 0;
-
-            cards.forEach(card => {
-                const name = card.getAttribute('data-name') || '';
-                const setor = card.getAttribute('data-setor') || '';
-                const state = card.getAttribute('data-state') || '';
-                const hasStoppedCavities = card.getAttribute('data-has-stopped-cavities') === 'true';
-
-                const matchesSearch = name.includes(currentSearch) || setor.includes(currentSearch);
-                let matchesFilter = false;
-
-                if (currentFilter === 'all') {
-                    matchesFilter = true;
-                } else if (currentFilter === 'CAVIDADES_PARADAS') {
-                    matchesFilter = hasStoppedCavities;
-                } else {
-                    matchesFilter = (state === currentFilter);
-                }
-
-                if (matchesSearch && matchesFilter) {
-                    card.classList.remove('d-none');
-                    visibleCount++;
-                } else {
-                    card.classList.add('d-none');
-                }
-            });
-
-            if (visibleCount === 0 && cards.length > 0) {
-                noResults.classList.remove('d-none');
-            } else {
-                noResults.classList.add('d-none');
-            }
-        }
-
-        if (searchInput) {
-            searchInput.addEventListener('input', function(e) {
-                currentSearch = e.target.value.toLowerCase().trim();
-                updateVisibility();
-            });
-        }
-
-        filterBtns.forEach(btn => {
-            btn.addEventListener('click', function() {
-                filterBtns.forEach(b => b.classList.remove('active'));
-                this.classList.add('active');
-                currentFilter = this.getAttribute('data-filter');
-                updateVisibility();
-            });
-        });
-
-        const kpiCavidadesCard = document.getElementById('kpi-card-cavidades-paradas');
-        if (kpiCavidadesCard) {
-            kpiCavidadesCard.addEventListener('click', function() {
-                const targetBtn = document.querySelector('.filter-btn[data-filter="CAVIDADES_PARADAS"]');
-                if (targetBtn) {
-                    targetBtn.click();
-                }
-            });
-        }
-    });
-</script>
 {% endblock %}

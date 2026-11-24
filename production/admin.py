@@ -10,6 +10,8 @@ from .models import (
     ProductionCavityState,
     ProductionCavityDowntimeEvent,
     ProductionCavityMatrixHistory,
+    ProductionCavityMatrixInstallation,
+    ProductionCavityMatrixInstallationEvent,
     ProductionMachineStateInterval,
     ProductionRateAggregate,
     ProductionParameterConfig,
@@ -295,6 +297,59 @@ class ProductionCavityMatrixHistoryAdmin(admin.ModelAdmin):
     list_display = ("cavity_config", "matrix_value", "started_at", "ended_at")
     list_filter = ("started_at", "ended_at")
     search_fields = ("cavity_config__nome", "cavity_config__machine_config__machine__nome", "matrix_value")
+
+
+@admin.register(ProductionCavityMatrixInstallation)
+class ProductionCavityMatrixInstallationAdmin(admin.ModelAdmin):
+    list_display = (
+        "cavity_config", "matrix_catalog", "matrix_physical", "source",
+        "source_reference", "updated_by", "updated_at",
+    )
+    list_filter = ("source", "updated_at")
+    search_fields = (
+        "cavity_config__nome", "cavity_config__machine_config__machine__nome",
+        "matrix_physical__identificador_estavel", "source_reference",
+    )
+    readonly_fields = (
+        "cavity_config", "matrix_catalog", "matrix_physical", "source",
+        "source_reference", "reason", "updated_by", "updated_at",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(ProductionCavityMatrixInstallationEvent)
+class ProductionCavityMatrixInstallationEventAdmin(admin.ModelAdmin):
+    list_display = (
+        "cavity_config", "previous_matrix_catalog", "matrix_catalog",
+        "matrix_physical", "source", "solicitacao_matrizaria", "changed_by", "changed_at",
+    )
+    list_filter = ("source", "changed_at")
+    search_fields = (
+        "cavity_config__nome", "cavity_config__machine_config__machine__nome",
+        "matrix_physical__identificador_estavel", "source_reference",
+    )
+    readonly_fields = (
+        "cavity_config", "previous_matrix_catalog", "previous_matrix_physical",
+        "matrix_catalog", "matrix_physical", "source", "source_reference",
+        "solicitacao_matrizaria", "reason", "changed_by", "changed_at",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(ProductionMachineStateInterval)

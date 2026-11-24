@@ -1,4 +1,5 @@
 {% extends "matrizaria/base_matrizaria.html" %}
+{% load static %}
 
 {% block title %}SM #{{ solicitacao.id }} &bull; {{ solicitacao.equipamento_display }} &bull; Matrizaria{% endblock %}
 
@@ -120,9 +121,13 @@
                     <span class="badge bg-warning text-dark ms-2" style="font-size: 0.75rem;">Exige Matriz Física</span>
                     {% endif %}
                 </div>
+                  <div class="col-12 col-md-6">
+                      <span class="text-muted small d-block">Cavidade</span>
+                      <strong class="text-white fs-6">{{ solicitacao.cavidade.nome|default:"Não informada" }}</strong>
+                  </div>
 
                 <div class="col-12 col-md-6">
-                    <span class="text-muted small d-block">Matriz Física Instalada / Atendida</span>
+                    <span class="text-muted small d-block">{% if solicitacao.tipo_servico.exige_cavidade %}Matriz Física a Instalar / Instalada{% else %}Matriz Física Atendida{% endif %}</span>
                     <strong class="text-light fs-6">
                         {% if solicitacao.matriz_identificador_snapshot %}
                             {{ solicitacao.matriz_identificador_snapshot }}
@@ -280,7 +285,7 @@
 
                     <div class="mb-3">
                         <label for="{{ form_finalizar.matriz_fisica.id_for_label }}" class="form-label fw-semibold text-light">
-                            Matriz Física Atendida / Instalada {% if solicitacao.exige_matriz_fisica_snapshot %}<span class="text-danger">* (Obrigatório para este tipo)</span>{% endif %}
+                            {% if solicitacao.tipo_servico.exige_cavidade %}Matriz Física Instalada{% else %}Matriz Física Atendida{% endif %} {% if solicitacao.exige_matriz_fisica_snapshot %}<span class="text-danger">* (Obrigatório para este tipo)</span>{% endif %}
                         </label>
                         {{ form_finalizar.matriz_fisica }}
                     </div>
@@ -432,7 +437,7 @@
                 </h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close" onclick="closeModalDirect('modalEditar')"></button>
             </div>
-            <form action="{% url 'matrizaria:editar_solicitacao' solicitacao.id %}" method="post">
+            <form action="{% url 'matrizaria:editar_solicitacao' solicitacao.id %}" method="post" data-cavity-selector>
                 {% csrf_token %}
                 <input type="hidden" name="versao" value="{{ solicitacao.versao }}">
                 {{ form_editar.destino }}
@@ -455,6 +460,12 @@
                                 Tipo de Serviço <span class="text-danger">*</span>
                             </label>
                             {{ form_editar.tipo_servico }}
+                        </div>
+
+                        <div class="col-12 col-md-6" data-cavidade-group>
+                            <label for="{{ form_editar.cavidade.id_for_label }}" class="form-label fw-semibold text-light">Cavidade <span class="text-danger">* para troca de matriz</span></label>
+                            {{ form_editar.cavidade }}
+                            <div class="form-text text-muted">Selecione a cavidade da prensa indicada.</div>
                         </div>
 
                         <div class="col-12 col-md-6">
@@ -604,6 +615,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{% static 'matrizaria/cavidade_solicitacao.js' %}"></script>
 <script>
     function openModalDirect(modalId) {
         var el = document.getElementById(modalId);

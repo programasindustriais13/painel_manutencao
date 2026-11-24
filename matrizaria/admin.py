@@ -76,8 +76,8 @@ class SuperuserCascadeDeleteMixin:
 
 @admin.register(TipoServicoMatrizaria)
 class TipoServicoMatrizariaAdmin(SuperuserCascadeDeleteMixin, admin.ModelAdmin):
-    list_display = ("nome", "exige_matriz_fisica", "ativo", "ordem_exibicao")
-    list_filter = ("ativo", "exige_matriz_fisica")
+    list_display = ("nome", "exige_matriz_fisica", "exige_cavidade", "ativo", "ordem_exibicao")
+    list_filter = ("ativo", "exige_matriz_fisica", "exige_cavidade")
     search_fields = ("nome", "descricao")
     ordering = ("ordem_exibicao", "nome")
 
@@ -209,6 +209,7 @@ class SolicitacaoServicoMatrizariaAdmin(SuperuserCascadeDeleteMixin, admin.Model
         "id",
         "destino",
         "prensa_nome_snapshot",
+        "cavidade",
         "tipo_servico_nome_snapshot",
         "status",
         "solicitado_por_nome",
@@ -229,6 +230,7 @@ class SolicitacaoServicoMatrizariaAdmin(SuperuserCascadeDeleteMixin, admin.Model
     readonly_fields = (
         "destino",
         "prensa",
+        "cavidade",
         "tipo_servico",
         "matriz_fisica",
         "status",

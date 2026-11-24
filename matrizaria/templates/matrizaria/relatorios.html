@@ -141,6 +141,7 @@
                     </td>
                     <td>
                         <strong class="text-light">{{ item.prensa_nome }}</strong>
+                        {% if item.cavidade_nome %}<div class="small text-muted">Cavidade: {{ item.cavidade_nome }}</div>{% endif %}
                     </td>
                     <td>
                         <span class="text-info">{{ item.tipo_servico_nome }}</span>

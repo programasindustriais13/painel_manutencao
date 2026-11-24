@@ -3,6 +3,28 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect
 from django.contrib import messages
 
+
+def _is_production_leader(user):
+    return bool(user.is_authenticated and (
+        user.is_superuser or user.groups.filter(name="Liderança de Produção").exists()
+    ))
+
+
+def can_edit_matrix(user):
+    return _is_production_leader(user) or bool(
+        user.is_authenticated and user.has_perm("production.change_productioncavitymatrixinstallation")
+    )
+
+
+def can_edit_shift_target(user):
+    return _is_production_leader(user) or bool(
+        user.is_authenticated and user.has_perm("production.change_productioncavityshifttarget")
+    )
+
+
+def can_edit_production_cards(user):
+    return can_edit_matrix(user) or can_edit_shift_target(user)
+
 def lider_producao_required(view_func):
     """
     Decorator that requires the user to be a superuser, staff, or belong to

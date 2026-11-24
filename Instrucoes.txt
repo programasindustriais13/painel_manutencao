@@ -5024,3 +5024,132 @@ CORREÇÃO — ISENÇÃO TOTAL DE INATIVIDADE NO FRONTEND E OCULTAÇÃO DA NAVBA
   tratam a conta noturna como isenta sem expirar a sessão após 300s de inatividade.
 - Teste cenario_08 e cenario_08b em tests_evolucao_operacional.py validam a ausência
   do modal, da navbar e a isenção de inatividade nos endpoints de sessão (44/44 testes OK).
+
+REORGANIZAÇÃO DA PRODUÇÃO E CAVIDADE NA MATRIZARIA (23/11/2026)
+--------------------------------------------------------------------------------
+- SPEC: regras_programacao/SPEC_REORGANIZACAO_PRODUCAO_INTEGRACAO_MATRIZARIA.md.
+- A Matrizaria agora permite escolher cavidade da prensa ao abrir/editar uma
+  solicitação. O tipo de serviço existente possui a flag exige_cavidade; a
+  migration matrizaria/0006 marca o tipo cadastrado TROCA DE MATRIZ (por nome
+  exato, sem criar tipo). Formulário e serviço validam a obrigatoriedade e o
+  vínculo entre prensa e cavidade. Detalhe, lista de relatórios e aba Serviços
+  do Excel da Matrizaria mostram a cavidade quando informada. A coluna é
+  opcional para O.S. antigas e não
+  altera execução, conferência, retrabalho ou concorrência.
+- Na TROCA DE MATRIZ, o campo Matriz Física (Exemplar Específico) identifica
+  o exemplar que será instalado, conforme esclarecimento operacional do
+  usuário. O técnico pode ajustá-lo antes da conferência.
+- A migration production/0025 cria instalação local vigente por cavidade,
+  eventos auditáveis de correção e meta manual por data, turno e cavidade.
+  Correção de matriz exige catálogo ativo, motivo e líder autorizado; a meta
+  do turno também exige motivo e líder autorizado. Ações são POST/CSRF e
+  transacionais; repetir o mesmo valor não cria evento. Leitura local tem
+  prioridade no card; o coletor SCADA continua preservado para contadores,
+  estados, históricos antigos, ciclos e rastreabilidade do Bladder.
+- /producao/ exibe cards das prensas BOM 01 a 12 com 32 posições de cavidade.
+  Configurações ausentes aparecem como pendentes, sem criar XIDs ou registros
+  operacionais. O card permite correção de matriz e meta do turno nos dados
+  configurados. Alertas de SCADA e divergência de setup continuam visíveis.
+  Blocos globais, resumo de matrizes, plano PCP e relatórios saíram somente
+  da tela inicial. Links PCP/Metas foram ocultos da navegação; URLs e dados
+  permanecem acessíveis aos perfis já autorizados.
+- A planilha temporária de levantamento foi transcrita na migration
+  production/0027_populate_bom_press_cavity_xids.py e removida do projeto.
+  A migration cria as configurações locais das prensas BOM 01..12 e das
+  cavidades 01..32, preenchendo apenas XIDs ainda vazios; não altera valores
+  já cadastrados no Admin. Foram incorporados 84 XIDs, sem duplicidade.
+  Na prensa 03, status geral, motivo geral e motivo das cavidades 05/06
+  continuam vazios para preenchimento posterior no Admin. A TAG PRODCAV-XX
+  é o identificador físico do contador e não o XID do SCADA.
+  A migration 0027 foi aplicada no banco local em 23/11/2026. Em outro banco:
+  .\.venv\Scripts\python.exe manage.py migrate production --database default
+- Cadastro e correção manual de XIDs continuam no Django Admin. A engenharia
+  ainda precisa informar os quatro XIDs pendentes da prensa 03.
+  As cavidades das prensas 03..12 já foram cadastradas pela migration 0027,
+  portanto podem ser vinculadas nas O.S. de TROCA DE MATRIZ. O tipo deve
+  ser conferido no Admin
+  após aplicar migrations em cada ambiente.
+- O acumulado do coletor existente usa a data civil na virada de meia-noite.
+  A meta manual usa a data de início do turno; a produção exibida depois de
+  00h ainda segue a partição diária legada, sem reconciliação entre as duas
+  datas nesta etapa.
+- Durante a implementação original, nenhuma migration foi aplicada pelo agente.
+  Não houve deploy, commit, push ou escrita no SCADA. Testes novos foram
+  escritos em matrizaria/test_cavidade_solicitacao.py e
+  production/test_local_controls.py, mas nenhum teste ou Django check foi
+  executado a pedido do usuário. Para validar manualmente:
+  .\.venv\Scripts\python.exe manage.py check
+  .\.venv\Scripts\python.exe manage.py test
+
+COMPLEMENTO — INSTALAÇÃO AUTOMÁTICA NA APROVAÇÃO DA TROCA (23/11/2026)
+--------------------------------------------------------------------------------
+- Após esclarecimento do usuário, a conferência aprovada de TROCA DE MATRIZ
+  atualiza a instalação local da cavidade com o exemplar físico final da O.S.
+  e seu modelo canônico. Usa a mesma transação da transição CONCLUIDO.
+- A migration production/0026 adiciona exemplar físico vigente, exemplar
+  anterior/novo no evento e referência única à solicitação de Matrizaria.
+  O evento registra origem MATRIZARIA, SM, data/hora e conferente. Outras
+  cavidades, ciclos históricos, contadores e dados SCADA não são alterados.
+- O.S. antiga sem cavidade ou matriz física, serviço de outro tipo, reprovação
+  ou vínculo prensa/cavidade inconsistente não atualizam a Produção e não
+  impedem o fluxo operacional. Reprocessar a mesma O.S. não duplica o evento
+  nem desfaz correção manual posterior.
+- A integração vale para aprovações feitas após aplicar 0026; não há
+  preenchimento retroativo de instalações a partir de O.S. já concluídas.
+- No banco SQLite local, 0006 da Matrizaria e 0025 da Produção já constam
+  aplicadas nesta data; 0026 foi criada no código e não foi aplicada aqui.
+  Nenhum teste ou Django check foi executado. Para aplicar somente as
+  migrations pendentes antes da validação manual:
+  .\.venv\Scripts\python.exe manage.py migrate --database default
+
+SIMPLIFICAÇÃO DA TELA DE DETALHES DAS PRENSAS (24/11/2026)
+--------------------------------------------------------------------------------
+- SPEC: regras_programacao/SPEC_SIMPLIFICACAO_DETALHES_PRENSAS.md.
+- Remoção da Linha do Tempo Operacional Gráfica:
+  * A visualização em barra horizontal segmentada e sua legenda foram removidas
+    da interface de /producao/maquinas/<id>/.
+  * Os 6 cards com totais e indicadores operacionais resumidos (Tempo Produzindo,
+    Tempo Parado, Sem Comunicação, Ciclos de Produção, Quantidade de Paradas e
+    Duração Média de Parada) foram preservados em um bloco limpo, responsivo
+    e intuitivo denominado "Indicadores Operacionais do Período".
+  * Todos os cálculos, modelos e dados históricos de intervalos permanecem
+    preservados no backend.
+- Remoção de Anomalias de Parâmetros de Processo da Interface:
+  * A seção "Anomalias de Parâmetros de Processo" foi completamente removida
+    da interface da tela de detalhes da máquina.
+  * No backend (ProductionStateService.get_machine_detail), a consulta desnecessária
+    foi desativada para a view, melhorando o desempenho e tempo de carregamento da página.
+  * Modelos, serviços de coleta, detectores e dados históricos de anomalias permanecem
+    intactos para uso nas demais áreas do sistema e engenharia.
+- Reorganização e Aprimoramento dos Filtros Rápidos por Período:
+  * Atalhos implementados: "Turno Atual" (padrão obrigatório), "Turno Anterior",
+    "Hoje", "Ontem", "Últimos 7 dias" e "Período personalizado" (com data/hora inicial e final).
+  * Ao abrir /producao/maquinas/<id>/ sem parâmetros GET, os dados carregam automaticamente
+    no TURNO ATUAL, com destaque visual ativo no botão correspondente.
+  * Utiliza a configuração centralizada de ProductionShift, fuso horário local e trata
+    completamente a virada da meia-noite (ex.: acesso às 02:00 pertence ao turno iniciado
+    às 18:00 do dia anterior).
+  * Função auxiliar get_previous_shift() adicionada em production/services.py para resgate
+    dinâmico e determinístico do turno anterior.
+  * Tratamento de intervalos inválidos (início > fim ou formato incorreto) com mensagens
+    amigáveis e fallback seguro para o turno atual.
+- Paginação Independente do Histórico Unificado de Intervenções no Equipamento:
+  * Implementada paginação com Django Paginator (10 intervenções por página) em
+    /producao/maquinas/<id>/.
+  * Ordenação cronológica estável decrescente (mais recente para mais antigo).
+  * Paginações independentes entre "Histórico de Eventos de Parada" (?page_paradas=X)
+    e "Histórico Unificado de Intervenções" (?page_intervencoes=Y), preservando compatibilidade
+    retroativa com ?page=X.
+  * Navegar na paginação de uma tabela preserva o estado da outra e mantém todos os
+    filtros de período e filtros de origem (Todos | Manutenção | Matrizaria).
+  * MatrizariaService.get_unified_press_timeline agora suporta start_dt e end_dt opcionais,
+    filtrando ambas as origens (Matrizaria e Manutenção) pelo período selecionado via
+    interseção temporal.
+- Preservação dos Indicadores Operacionais:
+  * Os totais e indicadores operacionais continuam considerando 100% dos eventos do período
+    filtrado, jamais limitando-se aos 10 registros exibidos na página atual.
+- Suíte de Testes e Homologação:
+  * Nova suíte automatizada em production/test_simplificacao_detalhes.py com 10 testes cobrindo
+    todas as regras de filtros, virada de meia-noite, paginação independente, ordenação e interface (10/10 OK).
+  * Testes de regressão em production/tests.py e matrizaria/test_cavidade_solicitacao.py validados.
+  * Django system check: 0 issues.

@@ -5,7 +5,7 @@ from django.db.models import F, Q
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.utils import timezone
 from maintenance.models import Machine, Allocation
-from production.models import ProductionMatrixCatalog
+from production.models import ProductionMatrixCatalog, ProductionCavityConfig
 from .models import (
     TipoServicoMatrizaria,
     MatrizFisica,
@@ -29,6 +29,15 @@ class MatrizariaService:
         full = user.get_full_name()
         return full.strip() if full and full.strip() else user.username
 
+    @staticmethod
+    def validar_cavidade(prensa, tipo_servico, cavidade):
+        if tipo_servico and tipo_servico.exige_cavidade and cavidade is None:
+            raise ValidationError("A cavidade é obrigatória para este tipo de serviço.")
+        if cavidade is not None and (
+            prensa is None or cavidade.machine_config.machine_id != prensa.id
+        ):
+            raise ValidationError("A cavidade deve pertencer à prensa selecionada.")
+
     @classmethod
     @transaction.atomic
     def criar_solicitacao(
@@ -40,6 +49,7 @@ class MatrizariaService:
         prioridade: str = "NORMAL",
         matriz_fisica: Optional[MatrizFisica] = None,
         destino: str = "MAQUINA",
+        cavidade: Optional[ProductionCavityConfig] = None,
     ) -> SolicitacaoServicoMatrizaria:
         """
         Abre uma nova solicitação de serviço da Matrizaria com validação e snapshots imediatos.
@@ -58,6 +68,7 @@ class MatrizariaService:
 
         if not tipo_servico:
             raise ValidationError("O tipo de serviço é obrigatório.")
+        cls.validar_cavidade(prensa, tipo_servico, cavidade)
         if not descricao_solicitacao or not descricao_solicitacao.strip():
             raise ValidationError("A descrição da solicitação é obrigatória.")
         if not solicitado_por or not solicitado_por.is_authenticated:
@@ -74,6 +85,7 @@ class MatrizariaService:
         solicitacao = SolicitacaoServicoMatrizaria.objects.create(
             destino=destino,
             prensa=prensa,
+            cavidade=cavidade,
             prensa_nome_snapshot=prensa_nome,
             matriz_fisica=matriz_fisica,
             matriz_identificador_snapshot=matriz_snapshot,
@@ -98,7 +110,7 @@ class MatrizariaService:
             usuario_nome_snapshot=solicitante_nome,
             data_evento=timezone.now(),
             observacao="Abertura da solicitação no sistema.",
-            dados_modificados=f"Destino/Prensa: {prensa_nome} | Tipo: {tipo_servico_nome} | Prioridade: {prioridade}",
+            dados_modificados=f"Destino/Prensa: {prensa_nome} | Cavidade: {cavidade.nome if cavidade else 'Não informada'} | Tipo: {tipo_servico_nome} | Prioridade: {prioridade}",
         )
 
         return solicitacao
@@ -189,6 +201,7 @@ class MatrizariaService:
         descricao_solicitacao: str,
         motivo_edicao: str,
         destino: str = "MAQUINA",
+        cavidade: Optional[ProductionCavityConfig] = None,
     ) -> SolicitacaoServicoMatrizaria:
         """
         Permite a edição da solicitação antes do primeiro início técnico.
@@ -252,6 +265,7 @@ class MatrizariaService:
         # 5. Validação de Matriz Física
         if tipo_servico.exige_matriz_fisica and not matriz_fisica:
             raise ValidationError(f"O serviço '{tipo_servico.nome}' exige obrigatoriamente a indicação de uma matriz física.")
+        cls.validar_cavidade(prensa, tipo_servico, cavidade)
 
         # 6. Comparar alterações
         alteracoes = []
@@ -265,6 +279,11 @@ class MatrizariaService:
             antigo_nome = solicitacao.prensa.nome if solicitacao.prensa else (solicitacao.prensa_nome_snapshot or "Matrizaria")
             novo_nome = prensa.nome if prensa else "Matrizaria"
             alteracoes.append(f"Prensa: '{antigo_nome}' -> '{novo_nome}'")
+        if solicitacao.cavidade_id != (cavidade.id if cavidade else None):
+            alteracoes.append(
+                f"Cavidade: '{solicitacao.cavidade.nome if solicitacao.cavidade else 'Não informada'}'"
+                f" -> '{cavidade.nome if cavidade else 'Não informada'}'"
+            )
 
         if solicitacao.tipo_servico_id != tipo_servico.id:
             alteracoes.append(f"Tipo: '{solicitacao.tipo_servico.nome}' -> '{tipo_servico.nome}'")
@@ -290,6 +309,7 @@ class MatrizariaService:
         # Salva dados atualizados
         solicitacao.destino = destino
         solicitacao.prensa = prensa
+        solicitacao.cavidade = cavidade
         if not solicitacao.prensa_nome_snapshot:
             solicitacao.prensa_nome_snapshot = prensa_nome
         solicitacao.tipo_servico = tipo_servico
@@ -587,6 +607,12 @@ class MatrizariaService:
                 data_evento=now,
                 observacao=f"Serviço conferido e aprovado. {observacao.strip() if observacao else ''}".strip(),
             )
+            # O exemplar da O.S. é o que entrou em operação; a gravação local
+            # participa da mesma transação da aprovação e ignora registros legados incompletos.
+            from production.services import ProductionLocalControlService
+            ProductionLocalControlService.apply_matrizaria_installation(
+                solicitacao, usuario_conferente
+            )
         else:
             # Reprovação / Retrabalho
             if not observacao or not observacao.strip():
@@ -714,22 +740,38 @@ class MatrizariaService:
         can_view_maintenance: bool = True,
         can_view_matrizaria: bool = True,
         origem_filtro: str = "TODOS",
+        start_dt: Optional[timezone.datetime] = None,
+        end_dt: Optional[timezone.datetime] = None,
     ) -> List[Dict[str, Any]]:
         """
         Combina de forma eficiente e desacoplada as ordens de Manutenção e os serviços de Matrizaria
-        para exibição na tela da prensa, respeitando as permissões do usuário logado.
+        para exibição na tela da prensa, respeitando as permissões do usuário logado e o período selecionado.
         """
         items: List[Dict[str, Any]] = []
 
         # 1. Serviços da Matrizaria
         if can_view_matrizaria and origem_filtro in ["TODOS", "MATRIZARIA"]:
-            solicitacoes = (
+            solicitacoes_qs = (
                 SolicitacaoServicoMatrizaria.objects.filter(prensa_id=machine_id)
                 .select_related("tipo_servico", "matriz_fisica", "solicitado_por")
                 .prefetch_related("ciclos_execucao")
-                .order_by("-data_solicitacao")[:50]
+                .order_by("-data_solicitacao")
             )
-            for s in solicitacoes:
+            if start_dt and end_dt:
+                solicitacoes_qs = solicitacoes_qs.filter(
+                    Q(data_solicitacao__lte=end_dt) &
+                    (
+                        Q(data_fim_execucao__gte=start_dt) |
+                        Q(data_conferencia__gte=start_dt) |
+                        Q(data_cancelamento__gte=start_dt) |
+                        Q(data_solicitacao__gte=start_dt) |
+                        (Q(data_fim_execucao__isnull=True) & Q(data_conferencia__isnull=True) & Q(data_cancelamento__isnull=True))
+                    )
+                )
+            else:
+                solicitacoes_qs = solicitacoes_qs[:50]
+
+            for s in solicitacoes_qs:
                 matriz_txt = s.matriz_identificador_snapshot or (s.matriz_fisica.nome_exibicao if s.matriz_fisica else "Matriz não informada")
                 items.append({
                     "id": s.id,
@@ -753,13 +795,20 @@ class MatrizariaService:
 
         # 2. Ordens da Manutenção
         if can_view_maintenance and origem_filtro in ["TODOS", "MANUTENCAO"]:
-            allocations = (
+            allocations_qs = (
                 Allocation.objects.filter(maquina_id=machine_id)
                 .select_related("tecnico", "usuario_operador", "ordem_servico")
                 .prefetch_related("pausas")
-                .order_by("-data_inicio")[:50]
+                .order_by("-data_inicio")
             )
-            for a in allocations:
+            if start_dt and end_dt:
+                allocations_qs = allocations_qs.filter(
+                    Q(data_inicio__lte=end_dt) & (Q(data_fim__isnull=True) | Q(data_fim__gte=start_dt))
+                )
+            else:
+                allocations_qs = allocations_qs[:50]
+
+            for a in allocations_qs:
                 os_str = f"OS #{a.ordem_servico.numero_os}" if a.ordem_servico else f"Alocação #{a.id}"
                 items.append({
                     "id": a.id,
@@ -781,8 +830,8 @@ class MatrizariaService:
                     "url_detalhe": f"/ordens-servico/{a.ordem_servico_id}/" if a.ordem_servico_id else None,
                 })
 
-        # Ordena a mescla de forma decrescente pela data de referência
-        items.sort(key=lambda x: x["data_referencia"], reverse=True)
+        # Ordena a mescla de forma decrescente pela data de referência e id (ordenação estável)
+        items.sort(key=lambda x: (x["data_referencia"] or timezone.now(), x["id"]), reverse=True)
         return items
 
     @classmethod
@@ -942,6 +991,7 @@ class MatrizariaService:
             qs.distinct()
             .select_related(
                 "prensa",
+                "cavidade",
                 "tipo_servico",
                 "matriz_fisica",
                 "solicitado_por",
@@ -1009,6 +1059,7 @@ class MatrizariaService:
                 "id": s.id,
                 "protocolo": f"SM #{s.id}",
                 "prensa_nome": s.prensa_nome_snapshot or (s.prensa.nome if s.prensa else "Matrizaria"),
+                "cavidade_nome": s.cavidade.nome if s.cavidade else "",
                 "tipo_servico_nome": s.tipo_servico_nome_snapshot or s.tipo_servico.nome,
                 "matriz_identificador": matriz_ident,
                 "status_atual": s.status,

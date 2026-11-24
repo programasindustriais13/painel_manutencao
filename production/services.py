@@ -1,9 +1,11 @@
 import logging
+import re
 import time
 from datetime import datetime, date, time as dt_time, timedelta
 from typing import Dict, List, Any, Optional
 from django.db import models, transaction
 from django.db.models import Max, Q
+from django.core.exceptions import ValidationError, PermissionDenied
 from django.utils import timezone
 from maintenance.models import Machine, Allocation, AllocationProgressUpdate
 from .models import (
@@ -17,6 +19,10 @@ from .models import (
     ProductionCavityState,
     ProductionCavityDowntimeEvent,
     ProductionCavityMatrixHistory,
+    ProductionCavityMatrixInstallation,
+    ProductionCavityMatrixInstallationEvent,
+    ProductionCavityShiftTarget,
+    ProductionCavityShiftTargetEvent,
     ProductionMachineStateInterval,
     ProductionRateAggregate,
     ProductionParameterConfig,
@@ -55,14 +61,32 @@ def get_active_shift(at_datetime=None) -> Dict[str, Any]:
 
     active_shifts = list(ProductionShift.objects.filter(ativo=True).order_by("ordem_exibicao", "horario_inicial"))
     if not active_shifts:
+        # Fallback determinístico de segurança caso nenhum turno esteja cadastrado ou ativo
+        curr_time = at_datetime.time()
+        curr_date = at_datetime.date()
+        h06 = timezone.datetime.strptime("06:00", "%H:%M").time()
+        h18 = timezone.datetime.strptime("18:00", "%H:%M").time()
+        if h06 <= curr_time < h18:
+            nome_fallback = "Turno A"
+            s_start = timezone.make_aware(timezone.datetime.combine(curr_date, h06))
+            s_end = timezone.make_aware(timezone.datetime.combine(curr_date, h18))
+        else:
+            nome_fallback = "Turno B"
+            if curr_time >= h18:
+                s_start = timezone.make_aware(timezone.datetime.combine(curr_date, h18))
+                s_end = timezone.make_aware(timezone.datetime.combine(curr_date + timezone.timedelta(days=1), h06))
+            else:
+                s_start = timezone.make_aware(timezone.datetime.combine(curr_date - timezone.timedelta(days=1), h18))
+                s_end = timezone.make_aware(timezone.datetime.combine(curr_date, h06))
         return {
             "shift": None,
-            "nome": "Sem turno ativo",
-            "horario_inicial_str": "",
-            "horario_final_str": "",
+            "shift_obj": None,
+            "nome": nome_fallback,
+            "horario_inicial_str": s_start.strftime("%H:%M"),
+            "horario_final_str": s_end.strftime("%H:%M"),
             "effective_percent": 100.0,
-            "shift_start_dt": None,
-            "shift_end_dt": None,
+            "shift_start_dt": s_start,
+            "shift_end_dt": s_end,
             "active_shifts_count": 0,
             "total_active_percent": 0.0,
             "has_shifts": False,
@@ -131,9 +155,10 @@ def get_active_shift(at_datetime=None) -> Dict[str, Any]:
 
     return {
         "shift": matched_shift,
-        "nome": matched_shift.nome,
-        "horario_inicial_str": matched_shift.horario_inicial.strftime("%H:%M"),
-        "horario_final_str": matched_shift.horario_final.strftime("%H:%M"),
+        "shift_obj": matched_shift,
+        "nome": matched_shift.nome if matched_shift else nome_fallback,
+        "horario_inicial_str": matched_shift.horario_inicial.strftime("%H:%M") if matched_shift else s_start.strftime("%H:%M"),
+        "horario_final_str": matched_shift.horario_final.strftime("%H:%M") if matched_shift else s_end.strftime("%H:%M"),
         "effective_percent": round(matched_percent, 2),
         "shift_start_dt": shift_start_dt,
         "shift_end_dt": shift_end_dt,
@@ -141,6 +166,25 @@ def get_active_shift(at_datetime=None) -> Dict[str, Any]:
         "total_active_percent": 100.0,
         "has_shifts": True,
     }
+
+
+def get_previous_shift(at_datetime=None) -> Dict[str, Any]:
+    """
+    Retorna as informações do turno anterior ao turno ativo para uma determinada data/hora.
+    Utiliza o segundo imediatamente anterior ao início do turno ativo atual para determinar o turno precedente.
+    Suporta virada da meia-noite e fuso horário local.
+    """
+    if at_datetime is None:
+        at_datetime = timezone.localtime()
+    elif timezone.is_naive(at_datetime):
+        at_datetime = timezone.make_aware(at_datetime)
+
+    curr_shift = get_active_shift(at_datetime)
+    start_dt = curr_shift.get("shift_start_dt")
+    if start_dt:
+        target_dt = start_dt - timezone.timedelta(seconds=1)
+        return get_active_shift(target_dt)
+    return curr_shift
 
 
 def normalize_matrix_value(raw_val: Any) -> str:
@@ -804,9 +848,14 @@ class ProductionStateService:
 
             limite_bladder_str = str(limite_bladder_scada) if limite_bladder_scada is not None else "N/A"
 
-            # Matriz
+            # Matriz exibida: correção local vigente tem prioridade sobre o SCADA.
             matriz_entry = scada_values.get(cav.xid_matriz) if cav.xid_matriz else None
-            matriz_val = str(matriz_entry.get("str_value", "")).strip() if matriz_entry else ""
+            matriz_scada_val = str(matriz_entry.get("str_value", "")).strip() if matriz_entry else ""
+            local_installation = ProductionCavityMatrixInstallation.objects.select_related(
+                "matrix_catalog"
+            ).filter(cavity_config=cav).first()
+            local_matrix = local_installation.matrix_catalog if local_installation else None
+            matriz_val = local_matrix.codigo if local_matrix else matriz_scada_val
 
             # Produto e Lote do Bladder
             prod_entry = scada_values.get(cav.xid_produto) if cav.xid_produto else None
@@ -817,8 +866,8 @@ class ProductionStateService:
 
             # Resolução de Meta (PCP Target Ativo vs Fallback Legado)
             s_obj = shift_info.get("shift_obj") if shift_info else None
-            mat_catalog = None
-            if matriz_val and matriz_val != "Não informada":
+            mat_catalog = local_matrix
+            if mat_catalog is None and matriz_val and matriz_val != "Não informada":
                 mat_catalog = ProductionMatrixCatalog.objects.filter(
                     Q(codigo__iexact=matriz_val) |
                     Q(nome_scada__iexact=matriz_val) |
@@ -872,6 +921,17 @@ class ProductionStateService:
             else:
                 c_prod_turno = c_prod
 
+            manual_target = None
+            if s_obj:
+                manual_target = ProductionCavityShiftTarget.objects.filter(
+                    cavity_config=cav,
+                    date=ProductionLocalControlService.shift_date(shift_info),
+                    shift=s_obj,
+                ).first()
+            if manual_target:
+                c_meta_turno = manual_target.planned_quantity
+            meta_definida = c_meta_turno > 0
+
             diferenca_meta_turno = c_prod_turno - c_meta_turno
             diferenca_meta_turno_str = f"+{diferenca_meta_turno}" if diferenca_meta_turno > 0 else str(diferenca_meta_turno)
 
@@ -881,12 +941,14 @@ class ProductionStateService:
             percent = round((c_prod / c_meta_diaria) * 100) if c_meta_diaria > 0 else 0
             percent_bar = min(100, max(0, percent)) if c_meta_diaria > 0 else 0
 
-            percent_turno = round((c_prod_turno / c_meta_turno) * 100) if c_meta_turno > 0 else 0
+            percent_turno = round((c_prod_turno / c_meta_turno) * 100) if meta_definida else None
             percent_turno_bar = min(100, max(0, percent_turno)) if c_meta_turno > 0 else 0
 
             # Regras de composição para matriz/produto e lote do bladder:
             bladder_lot_info = compose_bladder_lot(prod_val, lote_val)
             mat_info = resolve_matrix_product_display(matriz_val)
+            if local_matrix:
+                mat_info = {**mat_info, "display": local_matrix.nome_exibicao or local_matrix.nome_scada or local_matrix.produto or local_matrix.codigo, "matrix_identified": True}
 
             if mat_info["matrix_identified"]:
                 model_name = mat_info["display"]
@@ -918,7 +980,9 @@ class ProductionStateService:
                 "status_label": c_status_label,
                 "badge_class": c_badge_class,
                 "matriz": matriz_val if matriz_val else "Não informada",
+                "matriz_id": mat_catalog.id if mat_catalog else None,
                 "matriz_nome": mat_info["display"],
+                "matriz_origem": local_installation.get_source_display() if local_installation else "SCADA",
                 "lote_display": bladder_lot_info["display"],
                 "produto_val": prod_val,
                 "lote_val": lote_val,
@@ -927,6 +991,8 @@ class ProductionStateService:
                 "meta": c_meta_diaria,
                 "meta_diaria": c_meta_diaria,
                 "meta_turno": c_meta_turno,
+                "meta_definida": meta_definida,
+                "meta_origem": "Correção manual" if manual_target else ("PCP" if is_pcp else "Cadastro"),
                 "is_pcp": is_pcp,
                 "pcp_divergencia": pcp_divergencia,
                 "producao_turno": c_prod_turno,
@@ -2012,6 +2078,57 @@ class ProductionStateService:
             "last_updated_str": timezone.now().strftime("%d/%m/%Y %H:%M:%S"),
         }
 
+    @staticmethod
+    def build_press_scope_cards(machines_data):
+        """Completa apenas a visualização das 12 prensas, sem criar cadastros ou XIDs."""
+        configured = {}
+        for machine in machines_data:
+            match = re.search(r"\bPRENSA\s+BOM\s*0?(\d{1,2})\b", machine["nome"], re.I)
+            if match and 1 <= int(match.group(1)) <= 12:
+                configured[int(match.group(1))] = machine
+
+        cards = []
+        for press_number in range(1, 13):
+            expected = (
+                range(2 * press_number - 1, 2 * press_number + 1)
+                if press_number <= 8 else range(17 + 4 * (press_number - 9), 21 + 4 * (press_number - 9))
+            )
+            machine = configured.get(press_number)
+            if machine is None:
+                machine = {
+                    "id": None, "machine_id": None, "nome": f"PRENSA BOM {press_number:02d}",
+                    "ordem": press_number, "state": "SEM_COMUNICACAO", "state_label": "Sem configuração",
+                    "badge_class": "secondary", "is_stale": True, "tempo_decorrido_str": "—",
+                    "motivo_geral": "Dados não configurados", "cavidades": [], "nao_configurado": True,
+                }
+            else:
+                machine["nao_configurado"] = False
+            existing = {}
+            for cavity in machine["cavidades"]:
+                match = re.search(r"(\d+)\s*$", cavity["nome"])
+                if match:
+                    existing[int(match.group(1))] = cavity
+            cavities = []
+            for cavity_number in expected:
+                cavity = existing.get(cavity_number)
+                if cavity is None:
+                    cavity = {
+                        "id": None, "nome": f"Cavidade {cavity_number:02d}",
+                        "ordem": cavity_number, "status_code": "SEM_CONFIGURACAO",
+                        "status_label": "Sem configuração", "badge_class": "secondary",
+                        "matriz": "Não informada", "matriz_id": None, "matriz_nome": "Não informada",
+                        "matriz_origem": "Não configurada", "producao": None, "producao_turno": None,
+                        "meta": None, "meta_turno": None, "meta_definida": False,
+                        "percentual_turno": None, "percentual_turno_bar": 0,
+                        "motivo_parada": "Sem configuração", "nao_configurado": True,
+                    }
+                else:
+                    cavity["nao_configurado"] = False
+                cavities.append(cavity)
+            machine["cavidades"] = cavities
+            cards.append(machine)
+        return cards
+
     @classmethod
     def format_general_downtime_reason(cls, raw_val: Any) -> str:
         if raw_val is None:
@@ -2070,7 +2187,9 @@ class ProductionStateService:
             .get(pk=config_id)
         )
 
-        now = timezone.now()
+        now = timezone.localtime()
+        active_shift_info = get_active_shift(now)
+        prev_shift_info = get_previous_shift(now)
         date_error_msg = None
 
         def parse_dt_param(val_str: Optional[str]) -> Optional[timezone.datetime]:
@@ -2094,8 +2213,8 @@ class ProductionStateService:
             if dt_inicio and dt_fim:
                 if dt_inicio > dt_fim:
                     date_error_msg = "O início do período não pode ser posterior ao fim."
-                    start_dt = (now - timezone.timedelta(days=7)).replace(hour=0, minute=0, second=0, microsecond=0)
-                    end_dt = now
+                    start_dt = active_shift_info["shift_start_dt"]
+                    end_dt = active_shift_info["shift_end_dt"]
                     periodo_ativo = "custom"
                 else:
                     start_dt = dt_inicio
@@ -2106,18 +2225,31 @@ class ProductionStateService:
                 end_dt = now
                 periodo_ativo = "custom"
             elif dt_fim:
-                start_dt = (dt_fim - timezone.timedelta(days=7)).replace(hour=0, minute=0, second=0, microsecond=0)
+                start_dt = active_shift_info["shift_start_dt"]
                 end_dt = dt_fim
                 periodo_ativo = "custom"
             else:
                 date_error_msg = "Formato de data e horário inválido."
-                start_dt = (now - timezone.timedelta(days=7)).replace(hour=0, minute=0, second=0, microsecond=0)
-                end_dt = now
-                periodo_ativo = "7d"
+                start_dt = active_shift_info["shift_start_dt"]
+                end_dt = active_shift_info["shift_end_dt"]
+                periodo_ativo = "turno_atual"
+        elif periodo == "turno_atual":
+            start_dt = active_shift_info["shift_start_dt"]
+            end_dt = active_shift_info["shift_end_dt"]
+            periodo_ativo = "turno_atual"
+        elif periodo == "turno_anterior":
+            start_dt = prev_shift_info["shift_start_dt"]
+            end_dt = prev_shift_info["shift_end_dt"]
+            periodo_ativo = "turno_anterior"
         elif periodo == "hoje":
             start_dt = now.replace(hour=0, minute=0, second=0, microsecond=0)
             end_dt = now.replace(hour=23, minute=59, second=59, microsecond=999999)
             periodo_ativo = "hoje"
+        elif periodo == "ontem":
+            yesterday = now - timezone.timedelta(days=1)
+            start_dt = yesterday.replace(hour=0, minute=0, second=0, microsecond=0)
+            end_dt = yesterday.replace(hour=23, minute=59, second=59, microsecond=999999)
+            periodo_ativo = "ontem"
         elif periodo == "7d":
             end_dt = now
             start_dt = (end_dt - timezone.timedelta(days=7)).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -2132,8 +2264,8 @@ class ProductionStateService:
                 d_end = timezone.datetime.strptime(data_final_str, "%Y-%m-%d").date()
                 if d_start > d_end:
                     date_error_msg = "O início do período não pode ser posterior ao fim."
-                    start_dt = (now - timezone.timedelta(days=7)).replace(hour=0, minute=0, second=0, microsecond=0)
-                    end_dt = now
+                    start_dt = active_shift_info["shift_start_dt"]
+                    end_dt = active_shift_info["shift_end_dt"]
                     periodo_ativo = "custom"
                 else:
                     start_dt = timezone.make_aware(timezone.datetime.combine(d_start, timezone.datetime.min.time()))
@@ -2141,13 +2273,14 @@ class ProductionStateService:
                     periodo_ativo = "custom"
             except ValueError:
                 date_error_msg = "Formato de data inválido."
-                end_dt = now
-                start_dt = (end_dt - timezone.timedelta(days=7)).replace(hour=0, minute=0, second=0, microsecond=0)
-                periodo_ativo = "7d"
+                start_dt = active_shift_info["shift_start_dt"]
+                end_dt = active_shift_info["shift_end_dt"]
+                periodo_ativo = "turno_atual"
         else:
-            end_dt = now
-            start_dt = (end_dt - timezone.timedelta(days=7)).replace(hour=0, minute=0, second=0, microsecond=0)
-            periodo_ativo = "7d"
+            # Padrão obrigatório: Turno Atual
+            start_dt = active_shift_info["shift_start_dt"]
+            end_dt = active_shift_info["shift_end_dt"]
+            periodo_ativo = "turno_atual"
 
         # Coletar XIDs da máquina
         all_xids = set()
@@ -2442,42 +2575,24 @@ class ProductionStateService:
             for pu in progress_updates_qs
         ]
 
-        # Anomalias de parâmetros de processo
-        active_anomalies_qs = ProductionParameterAnomalyEvent.objects.filter(
-            machine_config=cfg,
-            fim__isnull=True
-        ).select_related("parameter_config", "cavity_config").order_by("-inicio")
+        # Anomalias de parâmetros de processo não são mais exibidas na tela de detalhes da máquina
+        anomalias_ativas = []
 
-        anomalias_ativas = [
-            {
-                "id": a.id,
-                "parametro": a.parameter_config.nome,
-                "unidade": a.parameter_config.unidade,
-                "tipo_limite": a.tipo_limite,
-                "limite": a.parameter_config.limite_minimo if a.tipo_limite == "MINIMO" else a.parameter_config.limite_maximo,
-                "valor_atual": a.ultimo_valor,
-                "menor_valor": a.menor_valor,
-                "maior_valor": a.maior_valor,
-                "inicio_str": a.inicio.strftime("%d/%m/%Y %H:%M"),
-                "cavidade_nome": a.cavity_config.nome if a.cavity_config else "Máquina Geral",
-                "produto": a.produto_snapshot or "N/A",
-                "matriz": a.matriz_snapshot or "N/A",
-            }
-            for a in active_anomalies_qs
-        ]
-
-        # Construir query string para os botões de paginação
+        # Construir query string para os botões de paginação e preservação do filtro
         query_params = []
-        if inicio_str:
-            query_params.append(f"inicio={inicio_str}")
-        if fim_str:
-            query_params.append(f"fim={fim_str}")
-        if data_inicio_str and not inicio_str:
-            query_params.append(f"data_inicio={data_inicio_str}")
-        if data_final_str and not fim_str:
-            query_params.append(f"data_final={data_final_str}")
-        if periodo and not (inicio_str or fim_str or data_inicio_str):
+        if periodo_ativo == "custom":
+            if inicio_str:
+                query_params.append(f"inicio={inicio_str}")
+            elif dt_inicio:
+                query_params.append(f"inicio={start_dt.strftime('%Y-%m-%dT%H:%M')}")
+            if fim_str:
+                query_params.append(f"fim={fim_str}")
+            elif dt_fim:
+                query_params.append(f"fim={end_dt.strftime('%Y-%m-%dT%H:%M')}")
+        elif periodo:
             query_params.append(f"periodo={periodo}")
+        else:
+            query_params.append("periodo=turno_atual")
 
         querystring = "&".join(query_params)
 
@@ -2514,6 +2629,8 @@ class ProductionStateService:
             "atualizacoes_manutencao": atualizacoes_manutencao,
             "anomalias_ativas": anomalias_ativas,
             "precisao_temporal_notice": "Precisão temporal das anomalias vinculada ao intervalo de leitura do coletor (60s)",
+            "start_dt": start_dt,
+            "end_dt": end_dt,
             "kpi": {
                 "tempo_total_parado_str": cls.format_elapsed_seconds(total_downtime_seconds),
                 "total_downtime_seconds": total_downtime_seconds,
@@ -2531,6 +2648,8 @@ class ProductionStateService:
             "filters": {
                 "inicio_str": start_dt.strftime("%Y-%m-%dT%H:%M"),
                 "fim_str": end_dt.strftime("%Y-%m-%dT%H:%M"),
+                "inicio_formatado": start_dt.strftime("%d/%m/%Y %H:%M"),
+                "fim_formatado": end_dt.strftime("%d/%m/%Y %H:%M"),
                 "data_inicio_str": start_dt.strftime("%Y-%m-%d"),
                 "data_final_str": end_dt.strftime("%Y-%m-%d"),
                 "periodo_ativo": periodo_ativo,
@@ -2653,6 +2772,12 @@ class ProductionStateService:
 
         mat_entry = scada_values.get(cavity.xid_matriz) if cavity.xid_matriz else None
         matriz_val = str(mat_entry.get("str_value", mat_entry.get("value", ""))).strip() if mat_entry else ""
+        local_installation = ProductionCavityMatrixInstallation.objects.select_related(
+            "matrix_catalog", "matrix_physical", "updated_by"
+        ).filter(cavity_config=cavity).first()
+        local_matrix = local_installation.matrix_catalog if local_installation else None
+        if local_matrix:
+            matriz_val = local_matrix.codigo
 
         prod_entry = scada_values.get(cavity.xid_produto) if cavity.xid_produto else None
         prod_val = str(prod_entry.get("str_value", prod_entry.get("value", ""))).strip() if prod_entry else ""
@@ -2662,6 +2787,14 @@ class ProductionStateService:
 
         bladder_lot_info = compose_bladder_lot(prod_val, lote_val)
         matrix_info = resolve_matrix_product_display(matriz_val)
+        if local_matrix:
+            matrix_info = {
+                **matrix_info,
+                "display": local_matrix.nome_exibicao or local_matrix.nome_scada
+                or local_matrix.produto or local_matrix.codigo,
+                "matrix_identified": True,
+                "catalog_obj": local_matrix,
+            }
 
         # Produção e Limites conforme SPEC 07A
         c_prod_entry = scada_values.get(cavity.xid_producao) if cavity.xid_producao else None
@@ -2690,11 +2823,11 @@ class ProductionStateService:
             producao_acumulada_turno = contador_ciclo_scada
 
         # Resolução do Catálogo Canônico e Meta PCP (Fase 8)
-        matrix_catalog_obj = None
-        matrix_identified = False
+        matrix_catalog_obj = local_matrix
+        matrix_identified = bool(local_matrix)
         if matriz_val and matriz_val not in ["Não informada", "", "None"]:
             matrix_identified = True
-            if matriz_val.isdigit():
+            if not matrix_catalog_obj and matriz_val.isdigit():
                 matrix_catalog_obj = ProductionMatrixCatalog.objects.filter(codigo_scada=int(matriz_val)).first()
             if not matrix_catalog_obj:
                 matrix_catalog_obj = ProductionMatrixCatalog.objects.filter(
@@ -2751,6 +2884,15 @@ class ProductionStateService:
                     c_meta_turno = round(c_meta_diaria * (effective_percent / 100.0))
                 else:
                     c_meta_turno = c_meta_diaria
+
+        if s_obj:
+            manual_target = ProductionCavityShiftTarget.objects.filter(
+                cavity_config=cavity,
+                date=ProductionLocalControlService.shift_date(active_shift_info),
+                shift=s_obj,
+            ).first()
+            if manual_target:
+                c_meta_turno = manual_target.planned_quantity
 
         producao_total_modelo = 0
         if s_obj and matrix_catalog_obj and matrix_catalog_obj.codigo_scada:
@@ -2884,6 +3026,7 @@ class ProductionStateService:
             "meta_turno": c_meta_turno,
             "matrix_identified": matrix_info["matrix_identified"],
             "matrix_catalog_obj": matrix_info["catalog_obj"],
+            "matrix_installation": local_installation,
             "target_obj": target_obj,
             "meta_total_modelo": meta_total_modelo,
             "producao_total_modelo": producao_total_modelo,
@@ -4197,4 +4340,189 @@ class BladderTrackingService:
             "total_instalacoes": len(segments),
             "segments": segments_data,
         }
+
+
+class ProductionLocalControlService:
+    @staticmethod
+    def shift_date(shift_info):
+        start = shift_info.get("shift_start_dt") if shift_info else None
+        return start.date() if start else timezone.localdate()
+
+    @classmethod
+    @transaction.atomic(using="default")
+    def set_installed_matrix(cls, cavity_id, matrix_catalog_id, reason, user):
+        from .decorators import can_edit_matrix
+
+        if not can_edit_matrix(user):
+            raise PermissionDenied("Você não tem permissão para corrigir a matriz instalada.")
+        reason = (reason or "").strip()
+        if not reason:
+            raise ValidationError("Informe o motivo da correção da matriz.")
+        try:
+            matrix_catalog_id = int(matrix_catalog_id)
+        except (TypeError, ValueError):
+            raise ValidationError("Selecione uma matriz ativa do catálogo.")
+        cavity = ProductionCavityConfig.objects.select_for_update().filter(pk=cavity_id).first()
+        if cavity is None:
+            raise ValidationError("Cavidade não encontrada.")
+        matrix = ProductionMatrixCatalog.objects.filter(pk=matrix_catalog_id, ativo=True).first()
+        if matrix is None:
+            raise ValidationError("Selecione uma matriz ativa do catálogo.")
+        current = ProductionCavityMatrixInstallation.objects.filter(cavity_config=cavity).first()
+        if current is not None and current.matrix_catalog_id == matrix.id:
+            return False
+        now = timezone.now()
+        old_matrix = current.matrix_catalog if current else None
+        old_physical = current.matrix_physical if current else None
+        if current is None:
+            ProductionCavityMatrixInstallation.objects.create(
+                cavity_config=cavity, matrix_catalog=matrix, source="MANUAL", reason=reason,
+                updated_by=user, updated_at=now,
+            )
+        else:
+            current.matrix_catalog = matrix
+            current.matrix_physical = None
+            current.source = "MANUAL"
+            current.source_reference = ""
+            current.reason = reason
+            current.updated_by = user
+            current.updated_at = now
+            current.save(update_fields=[
+                "matrix_catalog", "matrix_physical", "source", "source_reference",
+                "reason", "updated_by", "updated_at"
+            ])
+        ProductionCavityMatrixInstallationEvent.objects.create(
+            cavity_config=cavity, previous_matrix_catalog=old_matrix, matrix_catalog=matrix,
+            previous_matrix_physical=old_physical,
+            source="MANUAL", reason=reason, changed_by=user, changed_at=now,
+        )
+        return True
+
+    @classmethod
+    @transaction.atomic(using="default")
+    def apply_matrizaria_installation(cls, solicitacao, user):
+        """Registra o exemplar instalado somente após a conferência aprovada da troca."""
+        if (
+            solicitacao.status != "CONCLUIDO"
+            or solicitacao.conferido_por_id != getattr(user, "id", None)
+            or not solicitacao.tipo_servico.exige_cavidade
+            or not solicitacao.cavidade_id
+            or not solicitacao.matriz_fisica_id
+        ):
+            return False
+
+        cavity = ProductionCavityConfig.objects.select_for_update().filter(
+            pk=solicitacao.cavidade_id,
+            machine_config__machine_id=solicitacao.prensa_id,
+        ).first()
+        if cavity is None:
+            return False
+
+        physical = solicitacao.matriz_fisica
+        matrix = physical.modelo
+        if matrix is None:
+            return False
+
+        if ProductionCavityMatrixInstallationEvent.objects.filter(
+            solicitacao_matrizaria_id=solicitacao.id
+        ).exists():
+            return False
+
+        current = ProductionCavityMatrixInstallation.objects.filter(
+            cavity_config=cavity
+        ).first()
+        previous_matrix = current.matrix_catalog if current else None
+        previous_physical = current.matrix_physical if current else None
+        changed_at = solicitacao.data_conferencia or timezone.now()
+        if current is not None and current.updated_at > changed_at:
+            return False
+        reference = f"SM #{solicitacao.id}"
+        reason = f"Troca de matriz conferida e aprovada na {reference}."
+
+        if current is None:
+            ProductionCavityMatrixInstallation.objects.create(
+                cavity_config=cavity,
+                matrix_catalog=matrix,
+                matrix_physical=physical,
+                source="MATRIZARIA",
+                source_reference=reference,
+                reason=reason,
+                updated_by=user,
+                updated_at=changed_at,
+            )
+        else:
+            current.matrix_catalog = matrix
+            current.matrix_physical = physical
+            current.source = "MATRIZARIA"
+            current.source_reference = reference
+            current.reason = reason
+            current.updated_by = user
+            current.updated_at = changed_at
+            current.save(update_fields=[
+                "matrix_catalog", "matrix_physical", "source", "source_reference",
+                "reason", "updated_by", "updated_at",
+            ])
+
+        ProductionCavityMatrixInstallationEvent.objects.create(
+            cavity_config=cavity,
+            previous_matrix_catalog=previous_matrix,
+            previous_matrix_physical=previous_physical,
+            matrix_catalog=matrix,
+            matrix_physical=physical,
+            solicitacao_matrizaria=solicitacao,
+            source="MATRIZARIA",
+            source_reference=reference,
+            reason=reason,
+            changed_by=user,
+            changed_at=changed_at,
+        )
+        return True
+
+    @classmethod
+    @transaction.atomic(using="default")
+    def set_shift_target(cls, cavity_id, planned_quantity, reason, user, at_datetime=None):
+        from .decorators import can_edit_shift_target
+
+        if not can_edit_shift_target(user):
+            raise PermissionDenied("Você não tem permissão para alterar a meta do turno.")
+        reason = (reason or "").strip()
+        if not reason:
+            raise ValidationError("Informe o motivo da alteração da meta.")
+        try:
+            quantity = int(planned_quantity)
+        except (TypeError, ValueError):
+            raise ValidationError("Informe uma meta numérica positiva.")
+        if quantity < 1:
+            raise ValidationError("A meta do turno deve ser maior que zero.")
+        cavity = ProductionCavityConfig.objects.select_for_update().filter(pk=cavity_id).first()
+        if cavity is None:
+            raise ValidationError("Cavidade não encontrada.")
+        shift_info = get_active_shift(at_datetime)
+        shift = shift_info.get("shift_obj")
+        if shift is None:
+            raise ValidationError("Cadastre e ative um turno antes de definir a meta do turno.")
+        date = cls.shift_date(shift_info)
+        target = ProductionCavityShiftTarget.objects.filter(
+            cavity_config=cavity, date=date, shift=shift
+        ).first()
+        if target is not None and target.planned_quantity == quantity:
+            return False
+        now = timezone.now()
+        old_quantity = target.planned_quantity if target else None
+        if target is None:
+            target = ProductionCavityShiftTarget.objects.create(
+                cavity_config=cavity, date=date, shift=shift, planned_quantity=quantity,
+                reason=reason, updated_by=user, updated_at=now,
+            )
+        else:
+            target.planned_quantity = quantity
+            target.reason = reason
+            target.updated_by = user
+            target.updated_at = now
+            target.save(update_fields=["planned_quantity", "reason", "updated_by", "updated_at"])
+        ProductionCavityShiftTargetEvent.objects.create(
+            target=target, previous_quantity=old_quantity, planned_quantity=quantity,
+            reason=reason, changed_by=user, changed_at=now,
+        )
+        return True
 
