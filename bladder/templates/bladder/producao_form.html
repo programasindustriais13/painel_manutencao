@@ -9,15 +9,16 @@
 <main class="execucao">
 <a class="btn btn-outline-secondary mb-3" href="{% url 'bladder:operador' %}">← Voltar às OPs</a>
 <div class="glass-card mb-3">
-<h1 class="h3">{% if is_correcao %}Corrigir produção{% elif codigo == '06' %}Registrar Manuseio de Tarugo{% else %}Registrar Produção{% endif %}</h1>
+<p class="text-uppercase fw-bold text-primary mb-1">{% if is_correcao %}Correção de atividade{% elif manuseio_existente %}Atividade em execução{% elif codigo == '06' %}Próxima atividade{% else %}Atividade em execução{% endif %}</p>
+<h1 class="h3">{% if codigo == '06' %}Manuseio de Tarugo{% else %}{{ op.processo.nome }}{% endif %}</h1>
 <div class="identidade">
 <div><small>Ordem de Produção</small><strong>{{ op.numero_ordem_curto }}</strong><small>{{ op.numero_ordem }}</small></div>
 <div><small>Produto / modelo</small><strong>{% if extrusao %}{{ extrusao.produto_registrado.codigo_com_medida|default:'Sem produto vinculado' }}{% else %}{{ op.produto.codigo_com_medida|default:'Sem produto vinculado' }}{% endif %}</strong></div>
-<div><small>Processo</small><strong>{% if codigo == '06' %}06 — Manuseio de Tarugo{% else %}{{ op.processo }}{% endif %}</strong><small>Equipamento: {{ equipamento_executado|default:'Sem vínculo cadastrado' }}</small></div>
+<div><small>Máquina</small><strong>{% if equipamento_executado %}{{ equipamento_executado.nome }}{% elif codigo == '06' %}Não se aplica{% else %}Não definida no cadastro{% endif %}</strong><small>Meta: {{ op.quantidade_planejada }} un{% if op.quantidade_apurada %} · Realizado: {{ op.quantidade_realizada }} un · Progresso: {{ op.percentual_conclusao }}%{% endif %}</small></div>
 <div><small>Operador autenticado</small><strong>{{ request.user.get_full_name|default:request.user.username }}</strong><small>Data/hora registrada automaticamente ao salvar. {{ agora|date:'d/m/Y H:i' }}</small></div>
 </div>
 {% if codigo == '01' or codigo == '02' %}<p class="alert alert-info mt-3 mb-0">Uma unidade por registro. Digite o tempo, a pressão e a temperatura medidos para este Bladder.</p>{% endif %}
-{% if codigo == '05' %}<p class="alert alert-info mt-3 mb-0">Registro de parâmetros e qualidade. Quantidade não apurada: a quantidade por apontamento de anéis ainda depende de definição.</p>{% endif %}
+{% if codigo == '05' %}<p class="alert alert-info mt-3 mb-0">Informe a quantidade de anéis produzidos nesta atividade junto com os parâmetros e a condição de qualidade. O total será somado à OP.</p>{% endif %}
 {% if extrusao %}<p class="alert alert-info mt-3 mb-0">Execução de extrusão #{{ extrusao.pk }} — {{ extrusao.quantidade_realizada }} tarugos, {{ extrusao.data_hora_fim|date:'d/m/Y H:i' }}. Amostragem: {{ numero_amostras }} (10%, arredondado para cima). O manuseio não acrescenta produção à OP.</p>{% endif %}
 {% if manuseio_existente %}
 <div class="alert alert-warning d-flex align-items-center gap-2 mt-3 mb-0">
@@ -63,13 +64,43 @@
 <button class="btn btn-success btn-lg w-100 mt-3 fw-bold" type="submit" id="salvar-producao">{% if is_correcao %}SALVAR CORREÇÃO{% else %}SALVAR REGISTRO{% endif %}</button>
 {% endif %}
 </form>
+{% if codigo == '03' and not is_correcao %}
+<div class="modal fade" id="modal-confirmar-abaixo-meta" tabindex="-1" aria-labelledby="titulo-confirmar-extrusao" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered"><div class="modal-content"><div class="modal-header"><h2 class="modal-title h5" id="titulo-confirmar-extrusao">Produção abaixo da meta</h2></div>
+  <div class="modal-body"><p class="mb-2"><strong>Atividade:</strong> {{ op.processo.nome }}<br><strong>Máquina:</strong> {% if equipamento_executado %}{{ equipamento_executado.nome }}{% else %}Não definida no cadastro{% endif %}</p>
+  <p class="mb-2">Meta: {{ op.quantidade_planejada }} un<br>Realizado: <span id="qtd-confirmar-extrusao"></span> un<br>Atingimento: <span id="pct-confirmar-extrusao"></span>%<br>Diferença: <span id="diferenca-confirmar-extrusao"></span> unidades abaixo da meta.</p>
+  <p class="mb-0">Deseja finalizar esta execução com a quantidade informada? O manuseio ficará disponível para esta quantidade.</p></div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button><button type="button" class="btn btn-success" id="confirmar-extrusao">Confirmar finalização</button></div></div></div>
+</div>
+{% endif %}
 </main>
 {% endblock %}
 {% block extra_js %}
 <script>
 (() => {
  const form = document.getElementById('form-producao');
+ const modal = document.getElementById('modal-confirmar-abaixo-meta');
+ let confirmouAbaixo = false;
+ if(modal){
+   document.getElementById('confirmar-extrusao').addEventListener('click',()=>{
+     confirmouAbaixo = true;
+     bootstrap.Modal.getInstance(modal).hide();
+     form.requestSubmit(document.getElementById('salvar-producao'));
+   });
+ }
  form.addEventListener('submit', (e) => {
+   if(modal && !confirmouAbaixo){
+     const meta = Number('{{ op.quantidade_planejada }}');
+     const realizada = Number(form.querySelector('[name="quantidade_realizada"]').value);
+     if(meta > 0 && realizada > 0 && realizada < meta){
+       e.preventDefault();
+       document.getElementById('qtd-confirmar-extrusao').textContent = realizada;
+       document.getElementById('pct-confirmar-extrusao').textContent = (realizada / meta * 100).toLocaleString('pt-BR',{maximumFractionDigits:1});
+       document.getElementById('diferenca-confirmar-extrusao').textContent = meta - realizada;
+       bootstrap.Modal.getOrCreateInstance(modal).show();
+       return;
+     }
+   }
    const botoes = form.querySelectorAll('button[type="submit"]');
    botoes.forEach(b => { b.disabled = true; });
    const clickedBtn = e.submitter;

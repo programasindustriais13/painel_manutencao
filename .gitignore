@@ -41,6 +41,8 @@ Thumbs.db
 whatsapp_service/node_modules/
 whatsapp_service/package-lock.json
 whatsapp_service/auth_info_baileys/
+whatsapp_service/dispatch_state.json
+whatsapp_service/dispatch_state.json.tmp
 
 DOCUMENTO_INTEGRACAO_MYSQL_SCADALTS.md
 ET.029 - ESPECIFICAÇÃO TÉCNICA - BLA - TESTE (1).xlsx

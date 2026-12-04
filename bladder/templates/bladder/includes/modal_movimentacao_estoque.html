@@ -7,6 +7,7 @@
             <form method="POST" action="{% url 'bladder:estoque_movimentar' %}" id="form-movimentar-{{ modal_id|default:'padrao' }}">
                 {% csrf_token %}
                 <input type="hidden" name="next_url" value="{{ request.get_full_path }}">
+                {% if form_mov_estoque.idempotency_key %}{{ form_mov_estoque.idempotency_key }}{% else %}{{ form_mov.idempotency_key }}{% endif %}
 
                 <div class="modal-header bg-light border-bottom">
                     <div class="d-flex align-items-center gap-2">
@@ -22,6 +23,9 @@
                 </div>
 
                 <div class="modal-body p-3 p-md-4">
+                    {% if mov_error and mov_error_message %}
+                    <div class="alert alert-danger" role="alert" aria-live="assertive">{{ mov_error_message }}</div>
+                    {% endif %}
                     <!-- Faixa de Identificação Operacional (Campos da DR-201) -->
                     <div class="p-2 mb-3 rounded bg-light border d-flex flex-wrap align-items-center justify-content-between gap-2 small">
                         <div>
@@ -115,7 +119,7 @@
 
                 <div class="modal-footer bg-light border-top">
                     <button type="button" class="btn btn-outline-secondary touch-btn" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="submit" class="btn btn-info text-dark fw-bold px-4 touch-btn">
+                    <button type="submit" class="btn btn-info text-dark fw-bold px-4 touch-btn" data-confirmar-movimentacao>
                         <i class="bi bi-save-fill me-1"></i> Gravar e Atualizar DR-201
                     </button>
                 </div>
@@ -157,6 +161,40 @@
     document.addEventListener('DOMContentLoaded', function() {
         const modal = document.getElementById('{{ modal_id|default:"modalMovimentoEstoqueRapido" }}');
         if (!modal) return;
+        const form = modal.querySelector('form');
+        const confirmar = form.querySelector('[data-confirmar-movimentacao]');
+        const rascunhoKey = 'bladder_mov_rascunho_{{ modal_id|default:"padrao" }}';
+        const teveErro = {{ mov_error|yesno:'true,false' }};
+        try {
+            if (teveErro) {
+                const rascunho = JSON.parse(sessionStorage.getItem(rascunhoKey) || '[]');
+                rascunho.forEach(([nome, valor]) => {
+                    const campo = Array.from(form.elements).find(el => el.name === nome);
+                    if (campo) campo.value = valor;
+                });
+            } else {
+                sessionStorage.removeItem(rascunhoKey);
+            }
+        } catch (_) { /* Armazenamento indisponível: a validação do servidor permanece ativa. */ }
+        if (teveErro) bootstrap.Modal.getOrCreateInstance(modal).show();
+        form.addEventListener('submit', function(event) {
+            if (form.dataset.enviando === 'sim') { event.preventDefault(); return; }
+            try {
+                sessionStorage.setItem(rascunhoKey, JSON.stringify(Array.from(form.elements)
+                    .filter(el => el.name && el.name !== 'csrfmiddlewaretoken' && el.name !== 'next_url')
+                    .map(el => [el.name, el.value])));
+            } catch (_) { /* Segue o envio normalmente. */ }
+            form.dataset.enviando = 'sim';
+            confirmar.disabled = true;
+            confirmar.textContent = form.querySelector('[name="tipo"]').value === 'ENTRADA' ? 'Registrando entrada...' : 'Registrando saída...';
+            confirmar.setAttribute('aria-busy', 'true');
+        });
+        window.addEventListener('pageshow', function() {
+            form.dataset.enviando = '';
+            confirmar.disabled = false;
+            confirmar.innerHTML = '<i class="bi bi-save-fill me-1"></i> Gravar e Atualizar DR-201';
+            confirmar.removeAttribute('aria-busy');
+        });
         const tipo = modal.querySelector('.select-tipo-op');
         if (tipo) atualizarTipoOperacaoModal(tipo, modal.id);
         // O Enter enviado pelo leitor não deve confirmar o formulário sem revisão.

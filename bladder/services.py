@@ -3,9 +3,10 @@ import logging
 import os
 import threading
 from decimal import Decimal
+from django.contrib.auth import get_user_model
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Case, When, Value, IntegerField, Q, Sum, Count
+from django.db.models import Case, When, Value, IntegerField, Q, Sum, Count, F
 from django.utils import timezone
 from .models import (
     ProcessoBladder,
@@ -29,6 +30,7 @@ from .models import (
     HistoricoEdicaoMensagemTurnoBladder,
     TransferenciaManuseioBladder,
     SessaoNoturnaBladder,
+    BoasVindasTurnoBladder,
 )
 
 logger = logging.getLogger("bladder.services")
@@ -79,6 +81,37 @@ def calcular_turma_do_dia(data=None):
         turma = 'TURMA_B' if config.turma_referencia == 'TURMA_A' else 'TURMA_A'
 
     return turma, False, None
+
+
+def ocorrencia_turno_atual(momento=None):
+    """Identifica a ocorrência pela data de início, inclusive escala que vira o dia."""
+    agora = timezone.localtime(momento or timezone.now())
+    config = obter_configuracao_escala_ativa()
+    data = agora.date()
+    if config.hora_fim <= config.hora_inicio and agora.time() < config.hora_fim:
+        data -= datetime.timedelta(days=1)
+    turma, _, _ = calcular_turma_do_dia(data)
+    return data, turma
+
+
+def boas_vindas_pendentes(usuario, momento=None):
+    data, turma = ocorrencia_turno_atual(momento)
+    return not BoasVindasTurnoBladder.objects.filter(
+        usuario=usuario, data_operacional=data, turma=turma
+    ).exists()
+
+
+@repetir_concorrencia
+@transaction.atomic(using='default')
+def registrar_primeira_boas_vindas(usuario, momento=None):
+    """A restrição única resolve a disputa entre navegadores e servidores."""
+    # Em MySQL, obtenha o lock antes de qualquer leitura que abra snapshot REPEATABLE READ.
+    get_user_model().objects.using('default').select_for_update().get(pk=usuario.pk)
+    data, turma = ocorrencia_turno_atual(momento)
+    _, criada = BoasVindasTurnoBladder.objects.using('default').get_or_create(
+        usuario=usuario, data_operacional=data, turma=turma
+    )
+    return criada
 
 
 def verificar_usuario_apoio_no_dia(user, data=None):
@@ -748,7 +781,7 @@ def executar_fechamento_turno(data_turno, operador, itens_dados, observacoes="",
             )
 
         # Se houver saldo > 0, cria registro no Ledger SaldoPendenteBladder
-        if saldo > 0:
+        if saldo > 0 and (op.produto_id or op.processo.codigo != '05'):
             SaldoPendenteBladder.objects.create(
                 op_origem=op,
                 produto=op.produto,
@@ -756,6 +789,10 @@ def executar_fechamento_turno(data_turno, operador, itens_dados, observacoes="",
                 status='PENDENTE',
                 fechamento=fechamento
             )
+        elif saldo > 0 and op.processo.codigo == '05':
+            item_fech.observacao = ((item_fech.observacao or '') +
+                ' Saldo de anéis registrado na OP sem produto vinculado; não há incorporação automática em outra OP.').strip()
+            item_fech.save(update_fields=['observacao'])
 
         # Histórico da OP
         if saldo == 0:
@@ -1429,6 +1466,7 @@ def normalizar_lote_movimentacao(lote_etiqueta=None, lotes=None):
     return lote
 
 
+@repetir_concorrencia
 @transaction.atomic(using='default')
 def registrar_entrada_estoque(
     produto,
@@ -1455,12 +1493,36 @@ def registrar_entrada_estoque(
     qtd = validar_quantidade_volumes(quantidade)
     lote_etiqueta = normalizar_lote_movimentacao(lote_etiqueta)
 
+    # UPDATE obtém lock de escrita também no SQLite; no MySQL serializa a linha.
+    ProdutoBladder.objects.using('default').filter(pk=produto.pk).update(updated_at=F('updated_at'))
+    p = ProdutoBladder.objects.using('default').select_for_update().get(pk=produto.pk)
+    destino_efetivo = destino or "Estoque Central Bladder"
     if idempotency_key:
-        existente = MovimentacaoEstoqueBladder.objects.filter(idempotency_key=idempotency_key).first()
+        existente = MovimentacaoEstoqueBladder.objects.using('default').select_for_update().filter(idempotency_key=str(idempotency_key)).first()
         if existente:
+            if (existente.tipo, existente.produto_id, existente.quantidade, existente.lote_etiqueta, existente.destino) != (
+                'ENTRADA', p.pk, qtd, lote_etiqueta, destino_efetivo
+            ):
+                raise ValueError('Esta chave de envio já pertence a outra movimentação.')
+            existente._idempotent_replay = True
             return existente
 
-    p = ProdutoBladder.objects.select_for_update().get(pk=produto.pk)
+    janela = max(0, int(getattr(settings, 'BLADDER_DUPLICATE_ENTRY_WINDOW_SECONDS', 60)))
+    agora = timezone.now()
+    # Em entradas, destino contém origem/entregador; o estoque físico é único.
+    anterior = MovimentacaoEstoqueBladder.objects.using('default').filter(
+        produto=p, tipo='ENTRADA', quantidade=qtd, lote_etiqueta=lote_etiqueta,
+        data_hora__gte=agora - datetime.timedelta(seconds=janela), data_hora__lte=agora,
+    ).select_for_update().select_related('usuario').order_by('-data_hora', '-pk').first() if janela else None
+    if anterior:
+        horario = timezone.localtime(anterior.data_hora).strftime('%H:%M:%S')
+        responsavel = anterior.usuario.get_full_name() or anterior.usuario.username
+        raise ValueError(
+            f'Possível lançamento duplicado. Uma entrada com os mesmos dados foi registrada recentemente. '
+            f'Modelo: {p.codigo}. Lote: {lote_etiqueta}. Quantidade: {qtd} volumes. '
+            f'Horário anterior: {horario}. Responsável: {responsavel}. '
+            'Esta movimentação não foi registrada. Confira o histórico de movimentações.'
+        )
     saldo_anterior = p.estoque_atual
     saldo_posterior = saldo_anterior + qtd
     p.estoque_atual = saldo_posterior
@@ -1476,7 +1538,7 @@ def registrar_entrada_estoque(
         usuario=usuario,
         turma=turma,
         data_turno=hoje,
-        destino=destino or "Estoque Central Bladder",
+        destino=destino_efetivo,
         ordem_producao=op,
         lote_etiqueta=lote_etiqueta,
         justificativa=justificativa,
@@ -1601,6 +1663,7 @@ def registrar_ajuste_estoque(
     return mov
 
 
+@repetir_concorrencia
 @transaction.atomic(using='default')
 def registrar_movimentacao_multipla_estoque(
     produto,
@@ -1615,6 +1678,7 @@ def registrar_movimentacao_multipla_estoque(
     turma='TURMA_A',
     disparar_sync=True,
     lote_etiqueta=None,
+    idempotency_key=None,
 ):
     """
     Registra um lote com N volumes em uma única movimentação e uma linha DR-201.
@@ -1644,9 +1708,10 @@ def registrar_movimentacao_multipla_estoque(
         justificativa=(justificativa or "").strip(),
         data_turno=hoje,
         disparar_sync=False,
+        **({'idempotency_key': idempotency_key} if tipo_upper == 'ENTRADA' else {}),
     )
 
-    if disparar_sync:
+    if disparar_sync and not getattr(mov, '_idempotent_replay', False):
         data_str = hoje.strftime('%d/%m/%Y')
         t_str = turno_str if turno_str else ('MANHÃ' if 6 <= timezone.localtime().hour < 18 else 'NOITE')
         mov_ids = [mov.id]

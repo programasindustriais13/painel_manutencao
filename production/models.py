@@ -961,6 +961,210 @@ class ProductionParameterAnomalyEvent(models.Model):
 # Nenhuma migration é gerada para estes modelos.
 # ==============================================================================
 
+class BandaPointConfig(models.Model):
+    key = models.CharField(max_length=40, unique=True)
+    xid = models.CharField(max_length=100)
+    label = models.CharField(max_length=120)
+    unit = models.CharField(max_length=20, blank=True)
+    decimals = models.PositiveSmallIntegerField(default=2)
+    valid_min = models.FloatField(null=True, blank=True)
+    valid_max = models.FloatField(null=True, blank=True)
+    max_age_seconds = models.PositiveIntegerField(default=120)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["key"]
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        if not self.xid or not self.xid.strip():
+            raise ValidationError("Informe um XID válido.")
+        if self.decimals > 8 or self.max_age_seconds < 1:
+            raise ValidationError("Precisão ou validade fora do intervalo permitido.")
+        if self.valid_min is not None and self.valid_max is not None and self.valid_min >= self.valid_max:
+            raise ValidationError("O limite mínimo deve ser menor que o máximo.")
+
+
+class BandaSettings(models.Model):
+    # Destinatários abaixo são campos legados; a migração 0033 os copia para BandaAlertRoute.
+    DESTINATION_CHOICES = [("group", "Grupo"), ("number", "Número individual")]
+    minimum_roll_m = models.FloatField(default=100)
+    minimum_speed_m_min = models.FloatField(default=0.1)
+    ph_reference = models.FloatField(default=7.0)
+    ph_min = models.FloatField(null=True, blank=True)
+    ph_max = models.FloatField(null=True, blank=True)
+    ph_limits_approved = models.BooleanField(default=False)
+    stop_group = models.ForeignKey(WhatsAppGroup, null=True, blank=True, on_delete=models.PROTECT, related_name="banda_stop_settings")
+    nonconformity_group = models.ForeignKey(WhatsAppGroup, null=True, blank=True, on_delete=models.PROTECT, related_name="banda_nonconformity_settings")
+    stop_destination_type = models.CharField(max_length=6, choices=DESTINATION_CHOICES, default="group")
+    stop_recipient = models.ForeignKey(WhatsAppAlertRecipient, null=True, blank=True, on_delete=models.PROTECT,
+                                      related_name="banda_stop_settings")
+    nonconformity_destination_type = models.CharField(max_length=6, choices=DESTINATION_CHOICES, default="group")
+    nonconformity_recipient = models.ForeignKey(WhatsAppAlertRecipient, null=True, blank=True, on_delete=models.PROTECT,
+                                               related_name="banda_nonconformity_settings")
+    whatsapp_enabled = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        if self.minimum_roll_m <= 0 or self.minimum_speed_m_min <= 0:
+            raise ValidationError("Limiares de rolo e velocidade devem ser positivos.")
+        if self.ph_limits_approved and (self.ph_min is None or self.ph_max is None or self.ph_min >= self.ph_max):
+            raise ValidationError("Informe uma faixa de pH válida antes da aprovação.")
+
+
+class BandaAlertRoute(models.Model):
+    KIND_CHOICES = [("stop", "Parada Prolongada"), ("nonconformity", "Possível Não Conformidade")]
+    kind = models.CharField(max_length=30, choices=KIND_CHOICES, unique=True, verbose_name="Alerta")
+    enabled = models.BooleanField(default=False, verbose_name="Habilitar envios reais")
+    recipients = models.ManyToManyField(WhatsAppAlertRecipient, blank=True, related_name="banda_alert_routes",
+                                        verbose_name="Destinatários Individuais")
+    groups = models.ManyToManyField(WhatsAppGroup, blank=True, related_name="banda_alert_routes",
+                                    verbose_name="Grupos de WhatsApp")
+
+    class Meta:
+        verbose_name = "Envio de alerta da Banda de Rodagem 2"
+        verbose_name_plural = "Envios de alertas da Banda de Rodagem 2"
+        ordering = ["kind"]
+
+    def __str__(self):
+        return self.get_kind_display()
+
+    def destinations(self):
+        numbers = (recipient.telefone_normalizado for recipient in self.recipients.all() if recipient.ativo)
+        groups = (group.jid for group in self.groups.all() if group.is_active and group.jid.endswith("@g.us"))
+        return list(dict.fromkeys([number for number in numbers if number.startswith("55") and
+                                   len(number) in (12, 13) and number.isdigit()] + list(groups)))
+
+
+class BandaSettingsAudit(models.Model):
+    author = models.ForeignKey(User, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    before = models.JSONField(default=dict)
+    after = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class BandaModel(models.Model):
+    code = models.PositiveIntegerField(unique=True)
+    name = models.CharField(max_length=80)
+    is_test = models.BooleanField(default=False)
+    active = models.BooleanField(default=True)
+    thickness_nominal = models.FloatField(null=True, blank=True)
+    thickness_min = models.FloatField(null=True, blank=True)
+    thickness_max = models.FloatField(null=True, blank=True)
+    speed_nominal = models.FloatField(null=True, blank=True)
+    speed_min = models.FloatField(null=True, blank=True)
+    speed_max = models.FloatField(null=True, blank=True)
+    temperature_min = models.FloatField(null=True, blank=True)
+    temperature_max = models.FloatField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["code"]
+
+    def __str__(self):
+        return f"{self.code} — {self.name}"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        for low, high in ((self.thickness_min, self.thickness_max), (self.speed_min, self.speed_max),
+                          (self.temperature_min, self.temperature_max)):
+            if low is not None and high is not None and low >= high:
+                raise ValidationError("O limite mínimo do modelo deve ser menor que o máximo.")
+
+
+class BandaRoll(models.Model):
+    reset_source_id = models.BigIntegerField(unique=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(db_index=True)
+    shift_name = models.CharField(max_length=50, blank=True)
+    final_m = models.FloatField()
+    classification = models.CharField(max_length=20, choices=[("complete", "Completo"), ("discarded", "Ciclo curto"), ("uncertain", "Indeterminado")])
+    model_code = models.PositiveIntegerField(null=True, blank=True)
+    model_name = models.CharField(max_length=80, blank=True)
+    model_changed = models.BooleanField(default=False)
+    metrics = models.JSONField(default=dict)
+    data_quality = models.CharField(max_length=100, blank=True)
+
+    class Meta:
+        ordering = ["-completed_at"]
+
+
+class BandaCheckpoint(models.Model):
+    key = models.CharField(max_length=40, unique=True)
+    last_source_id = models.BigIntegerField(default=0)
+    last_value = models.FloatField(null=True, blank=True)
+    last_ts = models.BigIntegerField(null=True, blank=True)
+    state = models.JSONField(default=dict)
+
+
+class BandaOccurrence(models.Model):
+    kind = models.CharField(max_length=30)
+    source_id = models.BigIntegerField()
+    occurred_at = models.DateTimeField(db_index=True)
+    status = models.CharField(max_length=20, default="not_sent")
+    group_jid = models.CharField(max_length=100, blank=True)
+    destination = models.CharField(max_length=100, blank=True)
+    message_id = models.CharField(max_length=80, blank=True, unique=True, null=True)
+    send_attempts = models.PositiveSmallIntegerField(default=0)
+    last_send_at = models.DateTimeField(null=True, blank=True)
+    last_status_check_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=200, blank=True)
+    delivery_prepared = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["kind", "source_id"], name="banda_occurrence_source_unique")]
+        ordering = ["-occurred_at"]
+
+    @property
+    def destination_display(self):
+        if self.delivery_prepared:
+            destinations = [item.destination for item in self.deliveries.all()]
+            return ", ".join(destinations) if destinations else ""
+        return self.destination or self.group_jid
+
+    @property
+    def status_label(self):
+        return {"pending": "Pendente", "queued": "Enfileirado", "sent": "Enviado",
+                "delivered": "Entregue", "retry": "Falha temporária", "failed": "Falha definitiva",
+                "expired": "Expirado", "not_sent": "Não enviado", "uncertain": "Resultado indeterminado",
+                "partial": "Envio parcial"}.get(self.status, self.status)
+
+
+class BandaOccurrenceDelivery(models.Model):
+    occurrence = models.ForeignKey(BandaOccurrence, on_delete=models.PROTECT, related_name="deliveries")
+    destination = models.CharField(max_length=100)
+    status = models.CharField(max_length=20, default="pending")
+    message_id = models.CharField(max_length=80, unique=True, null=True, blank=True)
+    send_attempts = models.PositiveSmallIntegerField(default=0)
+    last_send_at = models.DateTimeField(null=True, blank=True)
+    last_status_check_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["occurrence", "destination"], name="banda_delivery_destination_unique")]
+        ordering = ["id"]
+
+    @property
+    def status_label(self):
+        return {"pending": "Pendente", "queued": "Enfileirado", "sent": "Enviado",
+                "delivered": "Entregue", "retry": "Falha temporária", "failed": "Falha definitiva",
+                "expired": "Expirado", "uncertain": "Resultado indeterminado"}.get(self.status, self.status)
+
+
+class BandaInvestigation(models.Model):
+    occurrence = models.ForeignKey(BandaOccurrence, on_delete=models.PROTECT, related_name="investigations")
+    author = models.ForeignKey(User, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    result = models.CharField(max_length=30, choices=[("pending", "Pendente"), ("confirmed", "Confirmada"), ("not_confirmed", "Não confirmada"), ("inconclusive", "Inconclusiva")])
+    note = models.TextField()
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
 class ScadaDataPoint(models.Model):
     id = models.AutoField(primary_key=True)
     xid = models.CharField(max_length=50, unique=True)

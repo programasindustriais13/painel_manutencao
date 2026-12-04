@@ -197,7 +197,7 @@ def registrar_producao(ordem_id, usuario, dados, chave, extrusao_id=None, amostr
         if codigo in ('01', '02', '03', '04') and not op.produto_id:
             raise ValueError('A liderança deve vincular o produto à OP antes do apontamento.')
         quantidade = 1 if codigo in ('01', '02') else valores.get('quantidade_realizada', 0)
-        quantidade_apurada = codigo not in ('05', '06')
+        quantidade_apurada = codigo != '06'
         produto = extrusao.produto_registrado if extrusao else op.produto
 
         if codigo == '06':
@@ -330,6 +330,7 @@ def corrigir_producao(apontamento_id, usuario, dados, motivo, amostras=None, cat
         valores = _dados_validados(registro.codigo_processo, dados)
         nova_qtd = valores.get('quantidade_realizada', registro.quantidade_realizada)
         mudou_qtd = nova_qtd != registro.quantidade_realizada
+        apuracao_alterada = registro.codigo_processo == '05' and not registro.quantidade_apurada
         if mudou_qtd and ApontamentoTurnoBladder.objects.using('default').filter(extrusao_origem=registro).exists():
             raise ValueError('A quantidade desta extrusão não pode ser alterada: seu manuseio e amostras já foram registrados.')
         saldos = SaldoPendenteBladder.objects.using('default').select_for_update().filter(op_origem=op)
@@ -347,6 +348,8 @@ def corrigir_producao(apontamento_id, usuario, dados, motivo, amostras=None, cat
                     continue
                 setattr(registro, campo, valores[campo])
         registro.quantidade_realizada = nova_qtd
+        if apuracao_alterada:
+            registro.quantidade_apurada = True
         if registro.origem == 'MANUSEIO':
             validar_extrusao(registro.extrusao_origem)
             medidas = _amostras_validadas(registro.extrusao_origem.quantidade_realizada, amostras)
@@ -354,8 +357,10 @@ def corrigir_producao(apontamento_id, usuario, dados, motivo, amostras=None, cat
             _salvar_amostras(registro, medidas)
         else:
             registro.save(using='default')
-        if mudou_qtd:
+        if mudou_qtd or apuracao_alterada:
             op.quantidade_realizada = total_executado(op)
+            if apuracao_alterada:
+                op.quantidade_apurada = True
             item = op.itens_fechamento.select_for_update().filter(fechamento__status='CONCLUIDO').first()
             if item:
                 saldo = max(0, op.quantidade_planejada - op.quantidade_realizada)
@@ -364,6 +369,10 @@ def corrigir_producao(apontamento_id, usuario, dados, motivo, amostras=None, cat
                 if saldo and (not cats or not descricao):
                     raise ValueError('A correção com déficit exige categorias e descrição do ocorrido.')
                 item.quantidade_realizada = op.quantidade_realizada
+                if apuracao_alterada:
+                    item.quantidade_apurada = True
+                    item.observacao = (item.observacao or '').replace(
+                        ' Quantidade não apurada; granularidade dos anéis pendente de definição.', '').strip()
                 item.saldo_gerado = saldo
                 item.situacao = 'CONCLUIDA' if not saldo else ('PARCIAL' if op.quantidade_realizada else 'NAO_REALIZADA')
                 item.descricao_desvio = descricao if saldo else ''
@@ -378,10 +387,14 @@ def corrigir_producao(apontamento_id, usuario, dados, motivo, amostras=None, cat
                         atual.status = 'CANCELADO'
                         atual.motivo_cancelamento = 'Saldo zerado por correção auditada: ' + str(motivo).strip()
                     atual.save(using='default', update_fields=['quantidade', 'status', 'motivo_cancelamento'])
-                elif saldo:
+                elif saldo and (op.produto_id or registro.codigo_processo != '05'):
                     SaldoPendenteBladder.objects.using('default').create(op_origem=op, produto=op.produto, quantidade=saldo, status='PENDENTE', fechamento=item.fechamento)
+                if registro.codigo_processo == '05' and not op.produto_id:
+                    aviso = 'Saldo de anéis registrado na OP sem produto vinculado; não há incorporação automática em outra OP.'
+                    item.observacao = ((item.observacao or '').replace(aviso, '').strip() + (' ' + aviso if saldo else '')).strip()
+                    item.save(using='default', update_fields=['observacao'])
                 op.status = 'PARCIAL' if saldo else 'CONCLUIDA'
-            op.save(using='default', update_fields=['quantidade_realizada', 'status', 'updated_at'])
+            op.save(using='default', update_fields=['quantidade_realizada', 'quantidade_apurada', 'status', 'updated_at'])
         HistoricoApontamentoBladder.objects.using('default').create(
             apontamento=registro, usuario=usuario, motivo_correcao=str(motivo).strip(),
             quantidade_anterior=qtd_anterior, quantidade_nova=registro.quantidade_realizada,

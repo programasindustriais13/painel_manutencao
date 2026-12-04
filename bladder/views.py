@@ -58,6 +58,7 @@ from .acompanhamento import preparar_consulta, exportar_excel
 from .services import (
     obter_configuracao_escala_ativa,
     calcular_turma_do_dia,
+    registrar_primeira_boas_vindas,
     verificar_usuario_apoio_no_dia,
     criar_ordem_producao_com_saldos,
     encerrar_op_parcial_ou_total,
@@ -507,6 +508,8 @@ def operador_turno(request):
         'form_recado': form_recado,
         'form_atividade': form_atividade,
         'form_mov_estoque': form_mov_estoque,
+        'mov_error': request.session.pop('bladder_mov_error', False),
+        'mov_error_message': request.session.pop('bladder_mov_error_message', ''),
         'manuseios_pendentes': etapas_pendentes,
         'manuseios_recebidos': manuseios_recebidos,
         'registros_producao': registros_producao,
@@ -2339,6 +2342,8 @@ def estoque_lista(request):
         'movimentacoes': movimentacoes,
         'situacao_filtro': situacao_filtro,
         'form_mov': form_mov,
+        'mov_error': request.session.pop('bladder_mov_error', False),
+        'mov_error_message': request.session.pop('bladder_mov_error_message', ''),
         'form_ajuste': form_ajuste,
         'form_minimo': form_minimo,
         'pendentes_sync_dr201': pendentes_sync_dr201,
@@ -2359,9 +2364,13 @@ def estoque_movimentar(request):
     next_url = request.POST.get('next_url') or request.META.get('HTTP_REFERER') or '/bladder/estoque/'
     form = MovimentacaoEstoqueForm(request.POST)
     if not form.is_valid():
+        request.session['bladder_mov_error'] = True
+        erros_formulario = []
         for erros in form.errors.values():
             for erro in erros:
                 messages.error(request, str(erro))
+                erros_formulario.append(str(erro))
+        request.session['bladder_mov_error_message'] = ' '.join(erros_formulario)
         return redirect(next_url)
 
     dados = form.cleaned_data
@@ -2374,7 +2383,7 @@ def estoque_movimentar(request):
     turma_atual, _, _ = calcular_turma_do_dia(data_turno)
 
     try:
-        _, saldo_final = registrar_movimentacao_multipla_estoque(
+        movimentacoes, saldo_final = registrar_movimentacao_multipla_estoque(
             produto=produto,
             tipo=tipo,
             quantidade=quantidade,
@@ -2386,7 +2395,14 @@ def estoque_movimentar(request):
             turno_str=turno_escolhido,
             turma=turma_atual,
             disparar_sync=True,
+            idempotency_key=dados.get('idempotency_key'),
         )
+
+        if getattr(movimentacoes[0], '_idempotent_replay', False):
+            request.session['bladder_mov_error'] = False
+            request.session.pop('bladder_mov_error_message', None)
+            messages.info(request, 'Este envio já foi registrado; o saldo e a DR-201 não foram duplicados.')
+            return redirect(next_url)
 
         if tipo == 'SAIDA':
             quem = f" para {destino}" if destino else ""
@@ -2401,11 +2417,18 @@ def estoque_movimentar(request):
                 f"Entrada física de {quantidade} volumes de {produto.codigo} confirmada com sucesso! "
                 f"Novo saldo: {saldo_final} un. Sincronização com a DR-201 encaminhada."
             )
+        request.session['bladder_mov_error'] = False
+        request.session.pop('bladder_mov_error_message', None)
 
     except (ValueError, PermissionError) as e:
+        request.session['bladder_mov_error'] = True
+        request.session['bladder_mov_error_message'] = str(e)
         messages.error(request, str(e))
     except Exception as e:
-        messages.error(request, f"Erro ao processar movimentação: {e}")
+        request.session['bladder_mov_error'] = True
+        mensagem_erro = f"Erro ao processar movimentação: {e}"
+        request.session['bladder_mov_error_message'] = mensagem_erro
+        messages.error(request, mensagem_erro)
 
     return redirect(next_url)
 
@@ -2604,7 +2627,10 @@ def boas_vindas_view(request):
     Exibe dados reais do turno, OPs do dia, manuseios transferidos, recados e situação de estoque.
     Marca 'bladder_welcome_seen' = True para evitar loops.
     """
-    # Marca visualização na sessão para garantir exibição única pós-login
+    if request.user.username != 'noturno_bladder' and user_is_operador_bladder(request.user):
+        if not registrar_primeira_boas_vindas(request.user):
+            return redirect('bladder:dashboard' if user_is_lider_bladder(request.user) else 'bladder:operador')
+
     request.session['bladder_welcome_seen'] = True
     request.session.modified = True
 

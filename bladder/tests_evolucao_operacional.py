@@ -780,15 +780,15 @@ class EvolucaoOperacionalEntregaCTestCase(BaseEvolucaoTestCase):
             res = client.get(reverse('bladder:boas_vindas'))
             self.assertContains(res, "BOM DIA")
 
-        # 2. 14:00 -> BOA TARDE
+        # 2. Novo turno, 14:00 -> BOA TARDE
         with patch('django.utils.timezone.localtime') as mock_tz:
-            mock_tz.return_value = datetime.datetime(2026, 11, 18, 14, 0, tzinfo=timezone.get_current_timezone())
+            mock_tz.return_value = datetime.datetime(2026, 11, 19, 14, 0, tzinfo=timezone.get_current_timezone())
             res = client.get(reverse('bladder:boas_vindas'))
             self.assertContains(res, "BOA TARDE")
 
-        # 3. 21:00 -> BOA NOITE
+        # 3. Turno seguinte, 21:00 -> BOA NOITE
         with patch('django.utils.timezone.localtime') as mock_tz:
-            mock_tz.return_value = datetime.datetime(2026, 11, 18, 21, 0, tzinfo=timezone.get_current_timezone())
+            mock_tz.return_value = datetime.datetime(2026, 11, 20, 21, 0, tzinfo=timezone.get_current_timezone())
             res = client.get(reverse('bladder:boas_vindas'))
             self.assertContains(res, "BOA NOITE")
 

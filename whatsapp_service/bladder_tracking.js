@@ -18,15 +18,15 @@ function createBladderTracking(now = Date.now) {
         return messages.get(id);
     }
 
-    function reserve(id) {
+    function reserve(id, options = {}) {
         const existing = lookup(id);
         if (existing) return { existing };
         const current = now();
-        if (lastAccepted !== null && current - lastAccepted < INTERVAL) {
+        if (!options.skipBladderInterval && lastAccepted !== null && current - lastAccepted < INTERVAL) {
             return { error: 'Aguarde dez minutos entre mensagens do Bladder.', code: 429 };
         }
         if (messages.size >= 2000) return { error: 'Acompanhamento temporariamente indisponível.', code: 503 };
-        lastAccepted = current;
+        if (!options.skipBladderInterval) lastAccepted = current;
         const record = { message_id: id, status: 'queued', created_at: current, updated_at: current };
         messages.set(id, record);
         return { record };

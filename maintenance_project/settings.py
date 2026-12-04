@@ -131,6 +131,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "maintenance.middleware.SessionExpiryByProfileMiddleware",  # Expiração de sessão por perfil (após AuthenticationMiddleware e MessageMiddleware)
+    "bladder.middleware.BoasVindasTurnoMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
@@ -142,6 +143,7 @@ SESSION_SAVE_EVERY_REQUEST = False      # NÃO renovar a cada request (expiraç�
 # ── Controle de Inatividade de Sessão Humana ─────────────────────────────────
 INACTIVITY_TIMEOUT_SECONDS = int(os.environ.get("INACTIVITY_TIMEOUT_SECONDS", 300))  # 5 minutos (300s)
 INACTIVITY_WARNING_SECONDS = int(os.environ.get("INACTIVITY_WARNING_SECONDS", 30))   # Aviso prévio de 30s
+BLADDER_DUPLICATE_ENTRY_WINDOW_SECONDS = int(os.environ.get("BLADDER_DUPLICATE_ENTRY_WINDOW_SECONDS", 60))
 
 ROOT_URLCONF = "maintenance_project.urls"
 

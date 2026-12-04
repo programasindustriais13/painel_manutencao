@@ -174,31 +174,26 @@
             </div>
         </div>
 
-        <!-- Slot: Próximos Equipamentos -->
+        <!-- Banda de Rodagem 2 -->
         <div class="col-12 col-md-6 col-xl-4">
-            <div class="report-card shadow-sm border-dashed" style="border: 2px dashed #CBD5E1; background: #FAFBFD;">
-                <div class="report-card-header bg-transparent border-0 pb-0">
-                    <div class="report-card-icon" style="background: #F1F5F9; border-color: #E2E8F0; color: #94A3B8;">
-                        <i class="bi bi-plus-circle"></i>
+            <div class="report-card shadow-sm">
+                <div class="report-card-header">
+                    <div class="report-card-icon">
+                        <i class="bi bi-layers"></i>
                     </div>
                     <div>
-                        <h6 class="fw-bold mb-0 text-muted">Novos Equipamentos</h6>
-                        <small class="text-muted">Expansão de Relatórios</small>
+                        <h5 class="fw-bold mb-0 text-dark">Banda de Rodagem 2</h5>
+                        <small class="text-muted">Extrusão e Resfriamento</small>
                     </div>
                 </div>
                 <div class="report-card-body">
-                    <p class="text-muted small mb-3 flex-grow-1">
-                        A Central de Relatórios está estruturada para receber futuramente históricos de outras máquinas da planta
-                        (Extrusoras, Cortadeiras, Prensas e Bobinadeiras).
-                    </p>
-                    <div class="d-flex flex-wrap gap-1 mb-4 opacity-75">
-                        <span class="badge-feature">Extrusora</span>
-                        <span class="badge-feature">Cortadeira</span>
-                        <span class="badge-feature">Bobinadeira</span>
+                    <p class="text-secondary small mb-3 flex-grow-1">Monitoramento da produção, extrusão, resfriamento, qualidade e ocorrências de processo.</p>
+                    <div class="d-flex flex-wrap gap-1 mb-4">
+                        <span class="badge-feature">12 variáveis</span>
+                        <span class="badge-feature">Rolos completos</span>
+                        <span class="badge-feature">Excel</span>
                     </div>
-                    <button class="btn btn-outline-secondary w-100 py-2 rounded-3" disabled>
-                        <i class="bi bi-hourglass-split me-1"></i>Em Planejamento
-                    </button>
+                    <a href="{% url 'production:banda_report' %}" class="btn btn-warning text-dark fw-bold w-100 py-2 rounded-3 shadow-sm">Abrir Relatório da Banda</a>
                 </div>
             </div>
         </div>

@@ -114,13 +114,17 @@ def _registrar(request, op, codigo, extrusao=None):
             op.refresh_from_db()
             if codigo in ('01', '02'):
                 texto = f'Bladder registrado com sucesso — {op.quantidade_realizada} de {op.quantidade_planejada} unidades.'
+            elif codigo == '03':
+                pct = round(registro.quantidade_realizada / op.quantidade_planejada * 100, 1) if op.quantidade_planejada else 100
+                texto = (f'Extrusão concluída: {registro.quantidade_realizada} tarugos ({pct}% da meta de '
+                         f'{op.quantidade_planejada}). Manuseio liberado para {registro.quantidade_realizada} tarugos.')
             elif codigo == '06':
                 if acao == 'salvar_parcial':
                     texto = f'Manuseio parcial salvo com sucesso ({registro.quantidade_manuseada} de {extrusao.quantidade_realizada} tarugos). Amostras salvas.'
                 else:
                     texto = 'Manuseio concluído com sucesso. Todas as amostras e médias salvas.'
             elif codigo == '05':
-                texto = 'Parâmetros e qualidade dos anéis registrados. Quantidade não apurada.'
+                texto = f'Anéis registrados: {registro.quantidade_realizada} unidades nesta atividade; {op.quantidade_realizada} de {op.quantidade_planejada} unidades na OP.'
             else:
                 texto = f'Produção registrada com sucesso — {op.quantidade_realizada} de {op.quantidade_planejada} unidades.'
             messages.success(request, texto if criado else 'Este envio já foi registrado; nenhuma produção foi duplicada.')
@@ -141,7 +145,7 @@ def corrigir(request, pk):
     initial['quantidade_realizada'] = registro.quantidade_realizada
     form = formulario_processo(registro.codigo_processo, request.POST if request.method == 'POST' else None, initial=initial)
     form.fields['motivo_correcao'] = forms.CharField(label='Justificativa da correção', min_length=4, widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 2}))
-    if registro.fechamento_id and registro.codigo_processo in ('03', '04'):
+    if registro.fechamento_id and registro.codigo_processo in ('03', '04', '05'):
         form.fields['categorias'] = forms.ModelMultipleChoiceField(label='Categorias do déficit (quando aplicável)', queryset=CategoriaDesvioBladder.objects.filter(ativo=True), required=False, widget=forms.CheckboxSelectMultiple)
         form.fields['descricao_desvio'] = forms.CharField(label='O que aconteceu? (quando houver déficit)', required=False, widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 2}))
     fonte = registro.extrusao_origem

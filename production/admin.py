@@ -7,6 +7,8 @@ from .models import (
     ProductionGlobalParameter,
     ProductionGlobalAlarm,
     WhatsAppAlertRecipient,
+    BandaAlertRoute,
+    BandaOccurrenceDelivery,
     ProductionCavityState,
     ProductionCavityDowntimeEvent,
     ProductionCavityMatrixHistory,
@@ -173,6 +175,65 @@ class WhatsAppAlertRecipientAdmin(admin.ModelAdmin):
     def telefone_normalizado_display(self, obj):
         return obj.telefone_normalizado
     telefone_normalizado_display.short_description = "WhatsApp Formatado"
+
+
+class BandaAlertRouteAdminForm(forms.ModelForm):
+    class Meta:
+        model = BandaAlertRoute
+        fields = "__all__"
+
+    def clean(self):
+        values = super().clean()
+        if values.get("enabled"):
+            recipients = values.get("recipients") or []
+            groups = values.get("groups") or []
+            invalid_numbers = [item for item in recipients if not item.ativo or not item.telefone_normalizado.startswith("55")
+                               or len(item.telefone_normalizado) not in (12, 13)]
+            invalid_groups = [item for item in groups if not item.is_active or not item.jid.endswith("@g.us")]
+            if invalid_numbers or invalid_groups:
+                raise forms.ValidationError("Remova os números ou grupos inativos ou inválidos antes de habilitar o envio.")
+            if not recipients and not groups:
+                raise forms.ValidationError("Selecione pelo menos um número ou grupo ativo antes de habilitar o envio.")
+        return values
+
+
+@admin.register(BandaAlertRoute)
+class BandaAlertRouteAdmin(admin.ModelAdmin):
+    form = BandaAlertRouteAdminForm
+    list_display = ("kind", "enabled", "recipient_count", "group_count")
+    list_filter = ("enabled",)
+    filter_horizontal = ("recipients", "groups")
+    fieldsets = (("Alerta da Banda de Rodagem 2", {"fields": ("kind", "enabled")}),
+                 ("Destinatários WhatsApp", {"fields": ("recipients", "groups")}))
+
+    def get_readonly_fields(self, request, obj=None):
+        return ("kind",) if obj else ()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Números")
+    def recipient_count(self, obj):
+        return obj.recipients.count()
+
+    @admin.display(description="Grupos")
+    def group_count(self, obj):
+        return obj.groups.count()
+
+
+@admin.register(BandaOccurrenceDelivery)
+class BandaOccurrenceDeliveryAdmin(admin.ModelAdmin):
+    list_display = ("occurrence", "destination", "status", "send_attempts", "last_send_at", "last_error")
+    list_filter = ("status",)
+    search_fields = ("destination", "message_id")
+    readonly_fields = ("occurrence", "destination", "status", "message_id", "send_attempts",
+                       "last_send_at", "last_status_check_at", "last_error")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class ProductionGlobalAlarmAdminForm(forms.ModelForm):

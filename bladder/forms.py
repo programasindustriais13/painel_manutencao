@@ -1,4 +1,5 @@
 import datetime
+import uuid
 from django import forms
 from django.utils import timezone
 from .models import (
@@ -267,6 +268,7 @@ class MovimentacaoEstoqueForm(forms.Form):
         ('SAIDA', 'Saída de bladder para produção'),
         ('ENTRADA', 'Entrada de bladder para estoque'),
     ]
+    idempotency_key = forms.UUIDField(required=False, widget=forms.HiddenInput)
 
     produto = forms.ModelChoiceField(
         queryset=ProdutoBladder.objects.filter(ativo=True, codigo__startswith='BLA').order_by('codigo'),
@@ -337,6 +339,8 @@ class MovimentacaoEstoqueForm(forms.Form):
                 kwargs['data'] = data
         super().__init__(*args, **kwargs)
         self.fields['produto'].label_from_instance = lambda obj: f"{obj.codigo_com_medida} (Saldo: {obj.estoque_atual} un)"
+        if not self.is_bound:
+            self.initial.setdefault('idempotency_key', uuid.uuid4())
 
     def clean_quantidade(self):
         from .services import validar_quantidade_volumes

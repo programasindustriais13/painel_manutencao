@@ -5153,3 +5153,58 @@ SIMPLIFICAÇÃO DA TELA DE DETALHES DAS PRENSAS (24/11/2026)
     todas as regras de filtros, virada de meia-noite, paginação independente, ordenação e interface (10/10 OK).
   * Testes de regressão em production/tests.py e matrizaria/test_cavidade_solicitacao.py validados.
   * Django system check: 0 issues.
+
+REVISÃO DA CONSTITUIÇÃO — METODOLOGIA PROPORCIONAL (02/12/2026)
+--------------------------------------------------------------------------------
+- Demanda: reduzir consumo de tokens e documentação sem perder segurança ou estabilidade.
+- Constituição central atualizada para quatro apps, bancos `default`/`scada`, permissões por módulo e níveis de risco.
+- Template substituído por Mini-SPEC opcional conforme risco; prompt padrão simplificado.
+- A cópia da constituição na raiz agora aponta para `regras_programacao/constitution.md`, evitando divergência.
+- Decisão: preservar SPECs e índices históricos como registros de escopo específico, sem impor seu processo a novas demandas.
+- Nenhuma migração ou procedimento operacional necessário; alteração exclusivamente documental.
+
+IMPLEMENTAÇÃO BANDA DE RODAGEM 2 — RELATÓRIO E ALERTAS (02/12/2026)
+--------------------------------------------------------------------------------
+- Demanda Nível 3: integrar 12 XIDs SCADA de leitura, relatório de produção/qualidade, catálogo BRE, ciclos e ocorrências.
+- Criadas migrações aditivas `production 0028–0031` para configurações, catálogo, rolos, checkpoints, ocorrências, investigações e auditoria; seed idempotente preserva personalizações.
+- Rolo completo exige reset explícito para zero após valor estritamente maior que 100 m; ciclos parciais e reduções ambíguas não entram na produção concluída.
+- As bordas dos dois BITs são lidas do histórico e consolidadas com checkpoint local; envios reais começam desabilitados e usam a fila WhatsApp compartilhada.
+- O serviço WhatsApp limita despachos globalmente a cinco por minuto e persiste a janela entre reinícios; HTTP 202 continua significando apenas enfileiramento.
+- Homologação, ativação, desativação, lacunas de dados, rollback e validações de campo: `BANDA_RODAGEM_2_HOMOLOGACAO.md`.
+- No servidor: aplicar `python manage.py migrate`, reiniciar aplicação, coletor e serviço WhatsApp; testar XIDs, escala, BITs, grupos e só depois habilitar alertas.
+- Validação local: 151 testes Django direcionados e 17 testes Node passaram; `check` e `makemigrations --check --dry-run` sem pendências. Suíte completa: 887 executados, 2 falhas e 1 erro em testes antigos de grupo/redirecionamento/matriz.
+- A leitura direta dos 12 XIDs não pôde ser homologada neste ambiente: autenticação MySQL SCADA negada (1045). Nenhum deploy ou envio real foi executado.
+
+AJUSTE DOS DESTINATÁRIOS DA BANDA DE RODAGEM 2 (02/12/2026)
+--------------------------------------------------------------------------------
+- Somente Parada Prolongada e Possível Não Conformidade entram no despacho WhatsApp; demais indicadores permanecem no relatório.
+- Cada alerta pode usar grupo ativo ou número individual ativo, independentemente. O cadastro de números fica na tela de configuração; grupos existentes continuam selecionados após a migração.
+- O destino efetivo é registrado na ocorrência e exportado no Excel; envios reais continuam desabilitados por padrão.
+- Migração aditiva `production 0032` aplicada apenas no SQLite local. No servidor, aplicar `python manage.py migrate` antes de usar a tela; não houve deploy nem envio real.
+- Validação: 48 testes direcionados Django passaram; `manage.py check` e `makemigrations --check --dry-run` sem pendências.
+
+DESTINATÁRIOS MÚLTIPLOS DA BANDA NO ADMIN (02/12/2026)
+--------------------------------------------------------------------------------
+- A configuração WhatsApp saiu da tela SCADA e passou para duas rotas no Django Admin, uma para cada BIT; cada rota aceita vários números e grupos.
+- A migração aditiva `production 0033` copia a configuração anterior e cria entregas separadas para mensagens já solicitadas, sem reenviá-las; cada novo destino recebe status e ID próprios.
+- Destinos de uma ocorrência são congelados antes do primeiro envio; alterações posteriores na rota valem para novas ocorrências. Desabilitar a rota bloqueia novos envios e permite reconciliar os já aceitos.
+- No servidor, aplicar `python manage.py migrate` antes de reiniciar aplicação e coletor. A migração 0033 já consta como aplicada no SQLite local; nenhum WhatsApp real foi enviado nestes testes.
+- Validação: 52 testes Django direcionados passaram; `manage.py check` e `makemigrations --check --dry-run` sem pendências.
+
+CORREÇÕES OPERACIONAIS BLADDER (03/12/2026)
+--------------------------------------------------------------------------------
+- Demanda Nível 3: boas-vindas por colaborador/ocorrência de turno, extrusão abaixo da meta, entradas duplicadas e clareza de atividade/máquina.
+- Boas-vindas registradas no backend com unicidade por usuário, data operacional e turma; migração aditiva `bladder 0014`, necessária no servidor.
+- Extrusão positiva salva como execução concluída sem alterar a meta; manuseio pendente deriva da quantidade efetiva e a OP fecha conforme o saldo no fim do turno.
+- Entradas: chave de formulário idempotente e bloqueio transacional por produto para modelo/lote/volumes repetidos em 60 segundos; `BLADDER_DUPLICATE_ENTRY_WINDOW_SECONDS` permite configurar a janela.
+- Bloqueio ocorre antes do saldo e da fila DR-201; saída de estoque e sincronização/APPEND existentes preservados. O modal restaura dados após erro e impede duplo envio.
+- Atualização futura: aplicar `python manage.py migrate` e reiniciar a aplicação. Não houve deploy, movimentação real ou escrita na DR-201 durante os testes.
+- Validação: `check`, migração sem alterações pendentes e 378 testes Bladder passaram; suíte geral executou 907 testes, com 3 falhas e 1 erro em Produção/PCP fora do escopo. Os 15 testes da classe PCP afetada passaram isoladamente; MySQL isolado e inspeção visual móvel permanecem pendentes.
+
+AJUSTES ADICIONAIS BLADDER (03/12/2026)
+--------------------------------------------------------------------------------
+- Anéis de Vedação agora exige a quantidade produzida por apontamento; o total é somado à OP e aparece no cartão, no fechamento e nos relatórios.
+- Registros antigos sem quantidade continuam sem apuração até correção auditada; a correção permite informar a quantidade e atualizar a consolidação.
+- Em Anéis sem produto vinculado (modelo exibido como GERAL), eventual déficit permanece no item de fechamento da OP, sem incorporação automática em outra OP.
+- Erros de movimentação, inclusive possível entrada duplicada, aparecem na subjanela "Movimentação de Bladders Acabados" ao reabri-la, com os campos preservados quando houver rascunho local.
+- Nenhuma migração adicional é necessária para esses dois ajustes. Nenhum teste foi executado, conforme solicitação; a validação será manual.

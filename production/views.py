@@ -1110,6 +1110,18 @@ def machine_reports_hub(request):
             "badge_label": "Ativo",
             "badge_class": "warning",
         },
+        {
+            "slug": "banda-rodagem-2",
+            "name": "Banda de Rodagem 2",
+            "tag": "BANDA 2",
+            "process": "Extrusão e Resfriamento",
+            "description": "Monitoramento da produção, extrusão, resfriamento, qualidade e ocorrências de processo.",
+            "url_name": "production:banda_report",
+            "icon": "bi-layers",
+            "is_active": True,
+            "badge_label": "Ativo",
+            "badge_class": "success",
+        },
     ]
     return render(request, "production/machine_reports_hub.html", {
         "reports": available_reports,

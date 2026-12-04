@@ -52,6 +52,16 @@ class ScadaRouter:
         "productionbladdersetupmismatchevent",
         "whatsappalertrecipient",
         "caldeiraanalysissettings",
+        "bandapointconfig",
+        "bandasettings",
+        "bandasettingsaudit",
+        "bandamodel",
+        "bandaroll",
+        "bandacheckpoint",
+        "bandaoccurrence",
+        "bandaoccurrencedelivery",
+        "bandaalertroute",
+        "bandainvestigation",
     }
 
     def db_for_read(self, model, **hints):

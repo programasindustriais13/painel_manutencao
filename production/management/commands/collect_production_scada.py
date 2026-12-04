@@ -118,6 +118,13 @@ class Command(BaseCommand):
                     except Exception as e:
                         logger.warning(f"Erro ao avaliar alertas de manutenção SCADA: {type(e).__name__}: {e}")
 
+                    try:
+                        from production.services_banda import collect_incremental, dispatch_occurrences
+                        collect_incremental()
+                        dispatch_occurrences()
+                    except Exception as e:
+                        logger.warning(f"Erro ao processar Banda de Rodagem 2: {type(e).__name__}")
+
                     machines_count = ProductionMachineConfig.objects.count()
                     logger.info(f"Ciclo concluído: {machines_count} máquina(s) processada(s).")
                     self.stdout.write(".", ending="")

@@ -1,0 +1,130 @@
+{% extends "production/base_production.html" %}
+{% block title %}Relatório Banda de Rodagem 2{% endblock %}
+{% block extra_css %}<style>
+.banda-card {background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:1rem;height:100%}
+.banda-card strong {display:block;font-size:1.5rem;color:#0f172a}
+.banda-chart {height:270px;position:relative}
+.banda-tabs .nav-link.active {color:#8f6418;border-bottom:3px solid #d19c3e;font-weight:700}
+</style>{% endblock %}
+{% block content %}
+<div class="container-fluid p-3 p-md-4">
+  <nav class="mb-3"><a href="{% url 'production:machine_reports_hub' %}">← Central de Relatórios</a></nav>
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3"><div><h1 class="h3 mb-0">Banda de Rodagem 2</h1><small class="text-muted">Produção, qualidade e ocorrências de processo</small></div>
+    <div><a class="btn btn-outline-success" href="{% url 'production:banda_export_excel' %}?{{ export_query }}">Exportar Excel</a>{% if request.user.is_superuser %} <a class="btn btn-outline-secondary" href="{% url 'production:banda_config' %}">Configurar XIDs</a>{% endif %}</div></div>
+  <form method="get" class="card card-body mb-3"><div class="row g-2 align-items-end">
+    <div class="col-6 col-md-2"><label class="form-label">Período</label><select class="form-select" name="periodo" id="banda-preset"><option value="hoje" {% if preset == 'hoje' %}selected{% endif %}>Hoje</option><option value="ontem" {% if preset == 'ontem' %}selected{% endif %}>Ontem</option><option value="24h" {% if preset == '24h' %}selected{% endif %}>Últimas 24 horas</option><option value="7d" {% if preset == '7d' %}selected{% endif %}>Últimos 7 dias</option><option value="30d" {% if preset == '30d' %}selected{% endif %}>Últimos 30 dias</option><option value="personalizado" {% if preset == 'personalizado' %}selected{% endif %}>Personalizado</option></select></div>
+    <div class="col-6 col-md-2"><label class="form-label">Início</label><input class="form-control" type="datetime-local" name="inicio" value="{{ start|date:'Y-m-d' }}T{{ start|time:'H:i' }}"></div>
+    <div class="col-6 col-md-2"><label class="form-label">Fim</label><input class="form-control" type="datetime-local" name="fim" value="{{ end|date:'Y-m-d' }}T{{ end|time:'H:i' }}"></div>
+    <div class="col-6 col-md-2"><label class="form-label">Turno</label><select class="form-select" name="turno"><option value="">Todos</option>{% for item in shifts %}<option value="{{ item.pk }}" {% if shift.pk == item.pk %}selected{% endif %}>{{ item.nome }}</option>{% endfor %}</select></div>
+    <div class="col-6 col-md-2"><label class="form-label">Modelo</label><select class="form-select" name="modelo"><option value="">Todos</option>{% for item in models %}<option value="{{ item.code }}" {% if model_code == item.code|stringformat:'s' %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></div>
+    <div class="col-6 col-md-2"><label class="form-label">Análise</label><select class="form-select" name="escopo"><option value="efetiva" {% if scope == 'efetiva' %}selected{% endif %}>Produção estimada</option><option value="completo" {% if scope == 'completo' %}selected{% endif %}>Período completo</option></select></div>
+    <div class="col-12"><button class="btn btn-warning">Aplicar filtros</button></div>
+  </div></form>
+  {% if missing %}<div class="alert alert-warning">Sem XID ou histórico disponível para: {{ missing|join:', ' }}. Confirme a configuração no SCADA.</div>{% endif %}
+  <div class="alert alert-light border small">Rolos completos são atribuídos à data de conclusão. Produção efetiva é estimada por velocidade e avanço do contador. Sem faixa de pH aprovada ou tolerância cadastrada, não há classificação de conformidade.</div>
+  <ul class="nav nav-tabs banda-tabs mb-3" role="tablist"><li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-production" type="button">Produção</button></li><li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-quality" type="button">Qualidade e Processo</button></li><li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-occurrences" type="button">Ocorrências de Processo</button></li><li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-history" type="button">Histórico de Dados</button></li></ul>
+  <div class="tab-content">
+    <section class="tab-pane fade show active" id="tab-production">
+      <div class="row g-3 mb-3">
+        <div class="col-6 col-xl-3"><div class="banda-card">Produção concluída<strong data-stat="complete_m">{{ stats.complete_m|floatformat:1 }} m</strong></div></div>
+        <div class="col-6 col-xl-3"><div class="banda-card">Rolos completos<strong data-stat="complete_count">{{ stats.complete_count }}</strong></div></div>
+        <div class="col-6 col-xl-3"><div class="banda-card">Comprimento médio<strong data-stat="average_m">{% if stats.average_m != None %}{{ stats.average_m|floatformat:1 }} m{% else %}—{% endif %}</strong></div></div>
+        <div class="col-6 col-xl-3"><div class="banda-card">Modelos produzidos<strong data-stat="models_count">{{ stats.models_count }}</strong></div></div>
+        <div class="col-6 col-xl-3"><div class="banda-card">Velocidade média efetiva<strong data-stat="speed_mean">{% with s=stats.stats.speed %}{% if s %}{{ s.mean|floatformat:2 }} m/min{% else %}—{% endif %}{% endwith %}</strong></div></div>
+        <div class="col-6 col-xl-3"><div class="banda-card">Ciclos curtos<strong data-stat="discarded_count">{{ stats.discarded_count }}</strong><small>{{ stats.discarded_m|floatformat:1 }} m registrados; não classificados como refugo.</small></div></div>
+        <div class="col-6 col-xl-3"><div class="banda-card">Tempo estimado em produção<strong data-stat="production_minutes">{{ stats.production_minutes|floatformat:1 }} min</strong></div></div>
+        <div class="col-6 col-xl-3"><div class="banda-card">Rolo em andamento <small>(estado atual)</small><strong>{% if current_roll != None %}{{ current_roll|floatformat:1 }} m{% else %}—{% endif %}</strong></div></div>
+      </div>
+      <div class="d-flex gap-2 align-items-center mb-3"><button type="button" id="banda-clear-window" class="btn btn-outline-secondary btn-sm">Limpar seleção</button><span id="banda-window-label" class="small text-muted">Arraste em um gráfico temporal para selecionar uma janela.</span></div>
+      <div class="row g-3"><div class="col-12 col-xl-6"><div class="banda-card"><h2 class="h6">Produção concluída por período</h2><div class="banda-chart"><canvas id="banda-production-bars"></canvas></div></div></div>
+        <div class="col-12 col-xl-6"><div class="banda-card"><h2 class="h6">Rolos concluídos por período</h2><div class="banda-chart"><canvas id="banda-roll-bars"></canvas></div></div></div>
+        <div class="col-12 col-xl-6"><div class="banda-card"><h2 class="h6">Produção por modelo BRE</h2><div class="banda-chart"><canvas id="banda-model-bars"></canvas></div></div></div>
+        <div class="col-12 col-xl-6"><div class="banda-card"><h2 class="h6">Histórico de modelos (sem interpolação)</h2><div class="banda-chart"><canvas id="banda-model-history"></canvas></div></div></div>
+        <div class="col-12 col-xl-6"><div class="banda-card"><h2 class="h6">Velocidade da extrusão</h2><div class="banda-chart"><canvas data-series="speed"></canvas></div></div></div>
+        <div class="col-12 col-xl-6"><div class="banda-card"><h2 class="h6">Contador de metragem e resets</h2><div class="banda-chart"><canvas data-series="meter"></canvas></div></div></div></div>
+      <h2 class="h5 mt-4">Produção por modelo</h2><div class="table-responsive"><table class="table table-striped"><thead><tr><th>Modelo</th><th>Rolos</th><th>Metragem</th><th>Participação</th><th>Velocidade média</th></tr></thead><tbody>{% for name,item in stats.by_model.items %}<tr><td>{{ name }}</td><td>{{ item.count }}</td><td>{{ item.meters|floatformat:1 }} m</td><td>{% widthratio item.meters stats.complete_m 100 %}%</td><td>{% if item.speed_samples %}{% widthratio item.speed_sum item.speed_samples 1 %} m/min{% else %}—{% endif %}</td></tr>{% empty %}<tr><td colspan="5">Sem rolos completos no filtro.</td></tr>{% endfor %}</tbody></table></div>
+      <h2 class="h5 mt-4">Rolos e ciclos</h2><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Início</th><th>Conclusão</th><th>Turno</th><th>Modelo</th><th>Metragem</th><th>Tempo efetivo estimado</th><th>Vel. média</th><th>Esp. média</th><th>pH médio</th><th>Classificação</th><th>Qualidade</th></tr></thead><tbody>{% for roll in rolls %}<tr><td>{{ roll.started_at|date:'d/m/Y H:i:s'|default:'—' }}</td><td>{{ roll.completed_at|date:'d/m/Y H:i:s' }}</td><td>{{ roll.shift_name }}</td><td>{{ roll.model_name }}{% if roll.model_changed %} (troca){% endif %}</td><td>{{ roll.final_m|floatformat:1 }} m</td><td>{% if roll.metrics.effective_seconds != None %}{{ roll.metrics.effective_seconds|floatformat:0 }} s{% else %}—{% endif %}</td><td>{{ roll.metrics.speed.mean|floatformat:2|default:'—' }}</td><td>{{ roll.metrics.thickness.mean|floatformat:2|default:'—' }}</td><td>{{ roll.metrics.ph.mean|floatformat:2|default:'—' }}</td><td>{{ roll.get_classification_display }}</td><td>{{ roll.data_quality }}</td></tr>{% empty %}<tr><td colspan="11">Sem ciclos consolidados no período.</td></tr>{% endfor %}</tbody></table></div>
+    </section>
+    <section class="tab-pane fade" id="tab-quality"><div class="alert alert-info small">Extrusora → Cocho superior (sensor) → Cocho intermediário (temperatura não monitorada) → Cocho inferior (sensor) → Banda resfriada. ΔT da borracha é diferença térmica observada, sem compensação de transporte.</div>
+      <div class="row g-3 mb-3">{% for key,item in stats.stats.items %}<div class="col-6 col-xl-3"><div class="banda-card">{{ key }}<strong>{% if item %}{{ item.mean|floatformat:2 }}{% else %}—{% endif %}</strong>{% if item %}<small>Mín. {{ item.min|floatformat:2 }} · Máx. {{ item.max|floatformat:2 }}</small>{% endif %}</div></div>{% endfor %}</div>
+      <p>{% if stats.ph_conformity != None %}pH dentro da faixa aprovada: {{ stats.ph_conformity|floatformat:1 }}% do tempo válido analisado.{% else %}Faixa de pH ainda não homologada ou sem tempo válido; conformidade indisponível.{% endif %}
+      Cobertura do pH: {% if stats.ph_coverage != None %}{{ stats.ph_coverage|floatformat:1 }}%{% else %}—{% endif %}.
+      Tempo abaixo: {{ stats.ph_duration.below|floatformat:0 }} s · dentro: {{ stats.ph_duration.inside|floatformat:0 }} s · acima: {{ stats.ph_duration.above|floatformat:0 }} s · sem dado confiável: {{ stats.ph_duration.unknown|floatformat:0 }} s.</p>
+      <div class="row g-3"><div class="col-12 col-xl-6"><div class="banda-card"><h2 class="h6">pH</h2><div class="banda-chart"><canvas data-series="ph"></canvas></div></div></div><div class="col-12 col-xl-6"><div class="banda-card"><h2 class="h6">Espessura (unidade conforme SCADA)</h2><div class="banda-chart"><canvas data-series="thickness"></canvas></div></div></div><div class="col-12 col-xl-6"><div class="banda-card"><h2 class="h6">Borracha: antes e depois dos cochos</h2><div class="banda-chart"><canvas data-series="temp_extruder,temp_after"></canvas></div></div></div><div class="col-12 col-xl-6"><div class="banda-card"><h2 class="h6">Diferença térmica observada</h2><div class="banda-chart"><canvas data-series="delta_rubber"></canvas></div></div></div><div class="col-12 col-xl-6"><div class="banda-card"><h2 class="h6">Cochos e ambiente</h2><div class="banda-chart"><canvas data-series="temp_upper,temp_lower,temp_ambient"></canvas></div></div></div><div class="col-12 col-xl-6"><div class="banda-card"><h2 class="h6">Diferença térmica dos cochos</h2><div class="banda-chart"><canvas data-series="delta_tanks"></canvas></div></div></div></div>
+      <h3 class="h6 mt-4">Espessura por modelo</h3><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Modelo</th><th>Média</th><th>Mínimo</th><th>Máximo</th><th>Amostras</th><th>Dentro dos limites</th></tr></thead><tbody>{% for item in thickness_table %}<tr><td>{{ item.model }}</td><td>{{ item.mean|floatformat:2 }}</td><td>{{ item.min|floatformat:2 }}</td><td>{{ item.max|floatformat:2 }}</td><td>{{ item.count }}</td><td>{% if item.within_percent != None %}{{ item.within_percent|floatformat:1 }}%{% else %}Tolerância não cadastrada{% endif %}</td></tr>{% empty %}<tr><td colspan="6">Sem dados válidos de espessura.</td></tr>{% endfor %}</tbody></table></div>
+    </section>
+    <section class="tab-pane fade" id="tab-occurrences"><div class="row g-3 mb-3"><div class="col-6 col-xl-3"><div class="banda-card">Paradas prolongadas<strong>{{ occurrence_summary.stop }}</strong></div></div><div class="col-6 col-xl-3"><div class="banda-card">Possíveis não conformidades<strong>{{ occurrence_summary.nonconformity }}</strong></div></div><div class="col-6 col-xl-3"><div class="banda-card">Investigadas<strong>{{ occurrence_summary.investigated }}</strong></div></div><div class="col-6 col-xl-3"><div class="banda-card">Confirmadas pela liderança<strong>{{ occurrence_summary.confirmed }}</strong></div></div></div><div class="table-responsive"><table class="table table-striped"><thead><tr><th>Data</th><th>Alerta</th><th>Envio</th><th>Investigação</th></tr></thead><tbody>{% for occurrence in occurrences %}<tr><td>{{ occurrence.occurred_at|date:'d/m/Y H:i:s' }}</td><td>{% if occurrence.kind == 'stop' %}Parada prolongada da extrusora{% else %}Possível não conformidade{% endif %}</td><td><strong>{{ occurrence.status_label }}</strong>{% for delivery in occurrence.deliveries.all %}<div class="small">{{ delivery.destination }} — {{ delivery.status_label }}</div>{% endfor %}</td><td>{% for item in occurrence.investigations.all %}<div><strong>{{ item.get_result_display }}</strong> — {{ item.author.username }} · {{ item.created_at|date:'d/m/Y H:i' }}<br>{{ item.note }}</div>{% empty %}Pendente{% endfor %}{% if can_investigate %}<form method="post" action="{% url 'production:banda_investigate' occurrence.pk %}" class="mt-2">{% csrf_token %}<select name="result" class="form-select form-select-sm mb-1"><option value="pending">Pendente</option><option value="confirmed">Confirmada</option><option value="not_confirmed">Não confirmada</option><option value="inconclusive">Inconclusiva</option></select><textarea name="note" class="form-control form-control-sm mb-1" required placeholder="Observação da investigação"></textarea><button class="btn btn-sm btn-outline-primary">Registrar</button></form>{% endif %}</td></tr>{% empty %}<tr><td colspan="4">Sem ocorrências no período.</td></tr>{% endfor %}</tbody></table></div></section>
+    <section class="tab-pane fade" id="tab-history"><p class="small text-muted">↳ indica valor mantido dentro da validade configurada; sem leitura válida aparece —.</p><div class="table-responsive"><table class="table table-sm table-striped"><thead><tr><th>Data</th><th>Turno</th><th>Modelo</th><th>Produção estimada</th><th>Atualização</th>{% for key,point in points.items %}<th>{{ point.label }}{% if point.unit %} ({{ point.unit }}){% endif %}</th>{% endfor %}<th>ΔT borracha</th><th>ΔT cochos</th><th>Qualidade dos dados</th></tr></thead><tbody>{% for row in page %}<tr><td>{{ row.at|date:'d/m/Y H:i:s' }}</td><td>{{ row.shift }}</td><td>{{ row.model_name }}</td><td>{{ row.effective|yesno:'Sim,Não' }}</td><td>{{ row.fresh_key }}</td>{% for key,point in points.items %}<td>{% for k,v in row.values.items %}{% if k == key %}{% if v != None %}{{ v|floatformat:2 }}{% if key != row.fresh_key %}<small title="Valor sincronizado">↳</small>{% endif %}{% else %}—{% endif %}{% endif %}{% endfor %}</td>{% endfor %}<td>{{ row.delta_rubber|default_if_none:'—' }}</td><td>{{ row.delta_tanks|default_if_none:'—' }}</td><td>{{ row.quality }}</td></tr>{% empty %}<tr><td colspan="20">Sem amostras no período.</td></tr>{% endfor %}</tbody></table></div><div class="d-flex gap-2">{% if page.has_previous %}<a href="?{{ request.GET.urlencode }}&page={{ page.previous_page_number }}#tab-history">Anterior</a>{% endif %}<span>Página {{ page.number }} de {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?{{ request.GET.urlencode }}&page={{ page.next_page_number }}#tab-history">Próxima</a>{% endif %}</div></section>
+  </div>
+</div>
+{{ chart_data|json_script:"banda-chart-data" }}
+{{ chart_rolls|json_script:"banda-chart-rolls" }}
+{{ production_bars|json_script:"banda-production-bars-data" }}
+{{ stats.by_model|json_script:"banda-model-bars-data" }}
+{{ ph_chart_limits|json_script:"banda-ph-limits" }}
+{% endblock %}
+{% block extra_js %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script><script>
+const source = JSON.parse(document.getElementById('banda-chart-data').textContent);
+const rolls = JSON.parse(document.getElementById('banda-chart-rolls').textContent);
+const bars = JSON.parse(document.getElementById('banda-production-bars-data').textContent);
+const modelBars = JSON.parse(document.getElementById('banda-model-bars-data').textContent);
+const phLimits = JSON.parse(document.getElementById('banda-ph-limits').textContent);
+const colors = ['#D19C3E','#0EA5E9','#dc3545'];
+const charts = [];
+document.querySelectorAll('canvas[data-series]').forEach(canvas => {
+  const keys = canvas.dataset.series.split(',');
+  const datasets = keys.map((key, index) => ({label:key, data:source.map(row => row[key]), borderColor:colors[index % colors.length],
+    pointRadius:key==='meter' ? context => {const row=source[context.dataIndex];return row && row.meter===0 ? 5:0;} : 0,
+    pointBackgroundColor:key==='meter' ? context => {const row=source[context.dataIndex];const roll=rolls.find(item=>new Date(item.ts).getTime()===new Date(row.ts).getTime());return roll ? roll.classification==='complete'?'#16a34a':roll.classification==='discarded'?'#f59e0b':'#64748b' : '#94a3b8';} : colors[index % colors.length],
+    spanGaps:false, tension:0}));
+  if (keys.length===1 && keys[0]==='ph') {
+    for (const [label,value,color] of [['Neutralidade',phLimits.reference,'#64748b'],['Limite inferior',phLimits.min,'#ef4444'],['Limite superior',phLimits.max,'#ef4444']]) {
+      if (value!==null) datasets.push({label,data:source.map(()=>value),borderColor:color,borderDash:[5,5],pointRadius:0});
+    }
+  }
+  charts.push(new Chart(canvas, {type:'line',data:{labels:source.map(row => new Date(row.ts).toLocaleString('pt-BR')),datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{display:keys.length>1}},scales:{x:{ticks:{maxTicksLimit:8}}},onHover:(event,elements,chart)=>{if(!elements.length)return; const index=elements[0].index; charts.forEach(other=>{if(other===chart)return;other.setActiveElements([{datasetIndex:0,index}]);other.tooltip.setActiveElements([{datasetIndex:0,index}],{x:other.scales.x.getPixelForValue(index),y:other.scales.y.getPixelForValue(other.data.datasets[0].data[index]||0)});other.update('none');});}}}));
+});
+new Chart(document.getElementById('banda-production-bars'), {type:'bar', data:{labels:bars.map(x=>x.label),datasets:[{label:'Metros',data:bars.map(x=>x.meters),backgroundColor:'#D19C3E'}]},options:{responsive:true,maintainAspectRatio:false}});
+new Chart(document.getElementById('banda-roll-bars'), {type:'bar', data:{labels:bars.map(x=>x.label),datasets:[{label:'Rolos',data:bars.map(x=>x.rolls),backgroundColor:'#0EA5E9'}]},options:{responsive:true,maintainAspectRatio:false}});
+const modelLabels = Object.keys(modelBars).sort((a,b)=>modelBars[b].meters-modelBars[a].meters);
+new Chart(document.getElementById('banda-model-bars'), {type:'bar',data:{labels:modelLabels,datasets:[{label:'Metros',data:modelLabels.map(x=>modelBars[x].meters),backgroundColor:'#D19C3E'}]},options:{responsive:true,maintainAspectRatio:false,indexAxis:'y'}});
+const historyModels = [...new Set(source.map(x=>x.model))];
+const modelHistory = new Chart(document.getElementById('banda-model-history'), {type:'line',data:{labels:source.map(x=>new Date(x.ts).toLocaleString('pt-BR')),datasets:[{label:'Modelo',data:source.map(x=>historyModels.indexOf(x.model)),stepped:true,pointRadius:0,borderColor:'#D19C3E'}]},options:{responsive:true,maintainAspectRatio:false,scales:{x:{ticks:{maxTicksLimit:8}},y:{ticks:{stepSize:1,callback:value=>historyModels[value]||''}}}}});
+charts.push(modelHistory);
+const initialStats = Object.fromEntries([...document.querySelectorAll('[data-stat]')].map(node=>[node.dataset.stat,node.textContent]));
+const format = (key,value) => value === null || value === undefined ? '—' :
+  ['complete_count','models_count','discarded_count'].includes(key) ? String(value) :
+  Number(value).toLocaleString('pt-BR',{minimumFractionDigits:key==='speed_mean'?2:1,maximumFractionDigits:key==='speed_mean'?2:1}) +
+  ({complete_m:' m',average_m:' m',speed_mean:' m/min',production_minutes:' min'}[key]||'');
+let dragStart = null;
+async function selectWindow(left,right) {
+  if (left===right || !source[left] || !source[right]) return;
+  charts.forEach(chart=>{chart.options.scales.x.min=left;chart.options.scales.x.max=right;chart.update('none');});
+  document.getElementById('banda-window-label').textContent = `${new Date(source[left].ts).toLocaleString('pt-BR')} a ${new Date(source[right].ts).toLocaleString('pt-BR')} · calculando indicadores…`;
+  const params = new URLSearchParams({token:'{{ analysis_token }}',janela_inicio:source[left].ts,janela_fim:source[right].ts});
+  try {const response=await fetch('{% url "production:banda_window_stats" %}?'+params.toString());const values=await response.json();
+    if (!response.ok) throw new Error(values.error||'Falha ao calcular a janela.');
+    document.querySelectorAll('[data-stat]').forEach(node=>node.textContent=format(node.dataset.stat,values[node.dataset.stat]));
+    document.getElementById('banda-window-label').textContent = `${new Date(source[left].ts).toLocaleString('pt-BR')} a ${new Date(source[right].ts).toLocaleString('pt-BR')}`;
+  } catch(error) {document.getElementById('banda-window-label').textContent=error.message;}
+}
+charts.forEach(chart=>{
+  const canvas=chart.canvas;
+  canvas.addEventListener('pointerdown',event=>{dragStart={chart,x:event.offsetX};});
+  canvas.addEventListener('pointerup',event=>{
+    if (!dragStart || dragStart.chart!==chart) return;
+    const a=Math.round(chart.scales.x.getValueForPixel(dragStart.x));
+    const b=Math.round(chart.scales.x.getValueForPixel(event.offsetX));
+    dragStart=null;
+    if (Math.abs(a-b)>2) selectWindow(Math.max(0,Math.min(a,b)),Math.min(source.length-1,Math.max(a,b)));
+  });
+});
+document.getElementById('banda-clear-window').addEventListener('click',()=>{
+  charts.forEach(chart=>{delete chart.options.scales.x.min;delete chart.options.scales.x.max;chart.update('none');});
+  document.querySelectorAll('[data-stat]').forEach(node=>node.textContent=initialStats[node.dataset.stat]);
+  document.getElementById('banda-window-label').textContent='Arraste em um gráfico temporal para selecionar uma janela.';
+});
+document.querySelectorAll('[data-bs-toggle="tab"]').forEach(button => button.addEventListener('shown.bs.tab',()=>charts.forEach(chart=>chart.resize())));
+document.getElementById('banda-preset').addEventListener('change', event => {document.querySelector('[name=inicio]').disabled=event.target.value!=='personalizado';document.querySelector('[name=fim]').disabled=event.target.value!=='personalizado';});
+document.getElementById('banda-preset').dispatchEvent(new Event('change'));
+</script>{% endblock %}

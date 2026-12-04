@@ -73,6 +73,8 @@ class ExtrusaoBladderForm(ExtrusaoForm):
 
 
 class AneisForm(ExecucaoForm):
+    quantidade_realizada = forms.IntegerField(label='Quantidade produzida (un)', min_value=1, max_value=2147483647,
+                                             widget=forms.NumberInput(attrs={'class': 'form-control form-control-lg', 'inputmode': 'numeric', 'step': '1'}))
     tempo_vulcanizacao = numero('Tempo de vulcanização (min)', positivo=True)
     temperatura = numero('Temperatura')
     pressao = numero('Pressão', positivo=True)

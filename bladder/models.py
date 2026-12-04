@@ -44,6 +44,19 @@ class ProcessoBladder(models.Model):
         return f"{self.codigo} - {self.nome}"
 
 
+class BoasVindasTurnoBladder(models.Model):
+    """Uma visualização por colaborador e ocorrência operacional do turno."""
+    usuario = models.ForeignKey(User, on_delete=models.CASCADE, related_name='boas_vindas_bladder')
+    data_operacional = models.DateField()
+    turma = models.CharField(max_length=10)
+    exibida_em = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=['usuario', 'data_operacional', 'turma'], name='uq_boas_vindas_bladder_turno'
+        )]
+
+
 class TipoAtividadeBladder(models.Model):
     """
     Cadastro flexível de tipos de atividades do Setor de Bladder.

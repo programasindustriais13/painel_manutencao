@@ -1,9 +1,9 @@
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, generateMessageIDV2 } = require('@whiskeysockets/baileys');
 const express = require('express');
-const rateLimit = require('express-rate-limit');
 const qrcode = require('qrcode-terminal');
 const pino = require('pino');
 const path = require('path');
+const fs = require('fs');
 const { createBladderTracking } = require('./bladder_tracking');
 const bladderTracking = createBladderTracking();
 const { sendBladderMessage, attachBladderTracking } = require('./bladder_delivery');
@@ -25,15 +25,6 @@ function scheduleReconnect() {
     }, 5000);
 }
 
-// Configuração do Rate Limit (5 requisições por 1 minuto por IP)
-const sendLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: 5,
-    message: { error: 'Muitas requisições enviadas em curto período. Por favor, aguarde um momento antes de tentar novamente.' },
-    standardHeaders: true,
-    legacyHeaders: false
-});
-
 // Variáveis do Circuit Breaker
 let consecutiveFailures = 0;
 let circuitTripped = false;
@@ -44,6 +35,29 @@ const COOLDOWN_MS = process.env.NODE_ENV === 'test' ? 1000 : 60 * 1000; // 60 se
 // Fila de mensagens em background
 const messageQueue = [];
 let isProcessingQueue = false;
+// Limite da sessão compartilhada: conta chamadas efetivas a sendMessage, não HTTP 202.
+const GLOBAL_SEND_MAX = 5;
+const GLOBAL_SEND_WINDOW_MS = process.env.NODE_ENV === 'test'
+    ? Number(process.env.WHATSAPP_TEST_WINDOW_MS || 1000) : 60 * 1000;
+const DISPATCH_STATE_FILE = process.env.WHATSAPP_DISPATCH_STATE_FILE ||
+    (process.env.NODE_ENV === 'test' ? null : path.join(__dirname, 'dispatch_state.json'));
+let dispatchedAt = [];
+if (DISPATCH_STATE_FILE) {
+    try {
+        const saved = JSON.parse(fs.readFileSync(DISPATCH_STATE_FILE, 'utf8'));
+        if (!Array.isArray(saved)) throw new Error('Estado de despacho inválido');
+        dispatchedAt = saved.filter(value => Number.isSafeInteger(value) && Date.now() - value < GLOBAL_SEND_WINDOW_MS).sort((a, b) => a - b);
+    } catch (error) {
+        // Arquivo ausente na instalação nova começa vazio; corrupção/erro bloqueia a janela inteira.
+        if (error.code !== 'ENOENT') dispatchedAt = Array(GLOBAL_SEND_MAX).fill(Date.now());
+    }
+}
+function persistDispatchWindow() {
+    if (!DISPATCH_STATE_FILE) return;
+    const temporary = `${DISPATCH_STATE_FILE}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify(dispatchedAt));
+    fs.renameSync(temporary, DISPATCH_STATE_FILE);
+}
 
 async function connectToWhatsApp() {
     if (connecting) return;
@@ -138,13 +152,23 @@ async function processQueue() {
 
     while (messageQueue.length > 0) {
         const task = messageQueue.shift();
-        
-        // Atraso Humano Aleatório (2000ms a 5000ms, ou 1ms a 5ms em teste)
-        const delay = process.env.NODE_ENV === 'test' 
-            ? Math.floor(Math.random() * (5 - 1 + 1)) + 1 
-            : Math.floor(Math.random() * (5000 - 2000 + 1)) + 2000;
-        console.log(`Aguardando delay de ${delay}ms antes de enviar para ${task.jid}...`);
-        await new Promise(resolve => setTimeout(resolve, delay));
+
+        if (Date.now() - task.enqueued_at > 30 * 60 * 1000) {
+            bladderTracking.update(task.message_id, 'failed', { error_code: 'EXPIRADO' });
+            continue;
+        }
+
+        while (true) {
+            resetCircuitIfExpired();
+            if (circuitTripped) {
+                await new Promise(resolve => setTimeout(resolve, Math.max(1, COOLDOWN_MS - (Date.now() - circuitTrippedAt))));
+                continue;
+            }
+            const now = Date.now();
+            while (dispatchedAt.length && now - dispatchedAt[0] >= GLOBAL_SEND_WINDOW_MS) dispatchedAt.shift();
+            if (dispatchedAt.length < GLOBAL_SEND_MAX) break;
+            await new Promise(resolve => setTimeout(resolve, Math.max(1, GLOBAL_SEND_WINDOW_MS - (now - dispatchedAt[0]))));
+        }
 
         if (!isConnected || !sock) {
             console.error(`Falha no envio para ${task.jid}: Servidor offline.`);
@@ -155,6 +179,13 @@ async function processQueue() {
 
         try {
             console.log(`Disparando mensagem para: ${task.jid}`);
+            dispatchedAt.push(Date.now());
+            try { persistDispatchWindow(); } catch (error) {
+                console.error('Não foi possível persistir o limitador global; despacho suspenso.', error.code);
+                dispatchedAt.pop();
+                bladderTracking.update(task.message_id, 'failed', { error_code: 'LIMITADOR_INDISPONIVEL' });
+                continue;
+            }
             if (task.message_id) {
                 await sendBladderMessage(sock, task, bladderTracking, generateMessageIDV2);
                 const result = bladderTracking.lookup(task.message_id);
@@ -182,7 +213,7 @@ async function processQueue() {
 }
 
 // Rota POST /send para envio de mensagens (com Rate Limit)
-app.post('/send', sendLimiter, (req, res) => {
+app.post('/send', (req, res) => {
     const { numero, mensagem } = req.body;
     
     if (!numero || !mensagem) {
@@ -190,11 +221,12 @@ app.post('/send', sendLimiter, (req, res) => {
     }
 
     const isBladder = req.body.origem === 'bladder';
-    const messageId = isBladder ? req.body.message_id : null;
-    if (isBladder) {
+    const isBanda = req.body.origem === 'banda_rodagem_2';
+    const messageId = isBladder || isBanda ? req.body.message_id : null;
+    if (isBladder || isBanda) {
         if (typeof numero !== 'string' || typeof mensagem !== 'string' ||
-            typeof messageId !== 'string' || !/^bladder-[0-9a-f-]{36}$/.test(messageId)) {
-            return res.status(400).json({ error: 'Identificador ou dados do Bladder inválidos.' });
+            typeof messageId !== 'string' || !(isBladder ? /^bladder-[0-9a-f-]{36}$/ : /^banda-[0-9a-f-]{36}$/).test(messageId)) {
+            return res.status(400).json({ error: 'Identificador ou dados inválidos.' });
         }
         const existing = bladderTracking.lookup(messageId);
         if (existing) return res.status(200).json({ success: true, ...existing });
@@ -229,18 +261,19 @@ app.post('/send', sendLimiter, (req, res) => {
     }
 
     // Adiciona na fila e inicia processamento
-    if (isBladder) {
-        const reservation = bladderTracking.reserve(messageId);
+    if (messageQueue.length >= 2000) return res.status(503).json({ error: 'Fila temporariamente cheia.' });
+    if (messageId) {
+        const reservation = bladderTracking.reserve(messageId, { skipBladderInterval: isBanda });
         if (reservation.error) return res.status(reservation.code).json({ error: reservation.error });
     }
-    messageQueue.push({ jid, mensagem, message_id: messageId });
+    messageQueue.push({ jid, mensagem, message_id: messageId, enqueued_at: Date.now() });
     console.log(`Mensagem para ${jid} adicionada na fila de envio. Tamanho da fila: ${messageQueue.length}`);
     processQueue();
 
     // Retorna HTTP 202 imediatamente
     return res.status(202).json({
         success: true,
-        ...(isBladder ? { message_id: messageId, status: 'queued' } : {}),
+        ...(messageId ? { message_id: messageId, status: 'queued' } : {}),
         message: 'Mensagem aceita e enfileirada para envio.'
     });
 });
@@ -281,10 +314,8 @@ if (process.env.NODE_ENV === 'test') {
         circuitTripped = false;
         circuitTrippedAt = 0;
         messageQueue.length = 0;
+        dispatchedAt.length = 0;
         isProcessingQueue = false;
-        if (sendLimiter && typeof sendLimiter.resetKey === 'function') {
-            sendLimiter.resetKey(req.ip);
-        }
         console.log('Reset de estado solicitado via API de teste.');
         res.json({ success: true });
     });

@@ -32,6 +32,7 @@
 
     .op-card-board {
         background: #FFFFFF;
+        overflow-wrap: anywhere;
         border: 1px solid #E2E8F0;
         border-radius: 12px;
         transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
@@ -392,7 +393,10 @@
             {% for fonte in manuseios_pendentes %}
             <div class="border rounded p-3 mb-2 d-flex flex-wrap gap-3 align-items-center justify-content-between bg-white shadow-sm">
                 <div>
-                    <strong>{{ fonte.ordem.numero_ordem_curto }} — {{ fonte.produto_registrado.codigo_com_medida }}</strong>
+                    <span class="small text-uppercase fw-bold text-primary d-block">Próxima atividade</span>
+                    <strong class="h5 d-block mb-1">Manuseio de Tarugo</strong>
+                    <span class="d-block"><strong>Máquina:</strong> Não se aplica · <strong>Modelo:</strong> {{ fonte.produto_registrado.codigo_com_medida }}</span>
+                    <span class="d-block small">{{ fonte.ordem.numero_ordem_curto }} · Quantidade disponível: {{ fonte.quantidade_realizada }} tarugos</span>
                     {% if fonte.manuseio and fonte.manuseio.status_manuseio == 'PARCIAL' %}
                         <span class="badge bg-warning text-dark ms-2">PARCIAL ({{ fonte.manuseio.quantidade_manuseada }}/{{ fonte.quantidade_realizada }} un)</span>
                     {% else %}
@@ -436,16 +440,12 @@
                                 <div>
                                     <div class="d-flex justify-content-between align-items-start mb-2">
                                         <div>
+                                            <span class="small text-uppercase fw-bold text-primary d-block mb-1">{% if op.status == 'CONCLUIDA' or op.status == 'PARCIAL' %}Atividade encerrada{% elif op.tem_execucoes %}Atividade em execução{% else %}Próxima atividade{% endif %}</span>
+                                            <strong class="h5 text-dark d-block mb-1">{{ op.processo.nome }}</strong>
+                                            <span class="d-block fw-semibold"><i class="bi bi-cpu me-1"></i>Máquina: {% if op.processo.maquina %}{{ op.processo.maquina.nome }}{% elif op.processo.tipo == 'MANUAL' %}Não se aplica{% else %}Não definida no cadastro{% endif %}</span>
                                             <span class="fs-6 fw-bold font-monospace text-warning px-2 py-0.5 rounded bg-dark border border-warning border-opacity-25" title="Identificador Oficial: {{ op.numero_ordem }}">
                                                 {{ op.numero_ordem_curto }}
                                             </span>
-                                            <div class="text-secondary small mt-1">
-                                                <i class="bi bi-gear-wide-connected"></i>
-                                                <strong class="text-dark">{{ op.processo.nome }}</strong>
-                                                {% if op.processo.maquina %}
-                                                    <span>({{ op.processo.maquina.nome }})</span>
-                                                {% endif %}
-                                            </div>
                                         </div>
                                         <div class="text-end">
                                             <span class="badge {% if op.prioridade == 'URGENTE' %}bg-danger{% elif op.prioridade == 'ALTA' %}bg-warning text-dark{% else %}bg-secondary{% endif %} px-2 py-1">
@@ -453,8 +453,9 @@
                                             </span>
                                             <div class="small mt-1">
                                                 <span class="badge {% if op.status_visual == 'CONCLUÍDA' %}bg-success{% elif op.status_visual == 'PARCIAL / PENDÊNCIA' %}bg-warning text-dark{% elif op.status_visual == 'NÃO REALIZADA / PENDÊNCIA' %}bg-danger text-light{% elif op.status_visual == 'CANCELADA' %}bg-secondary{% else %}bg-primary{% endif %}">
-                                                    {{ op.status_visual }}
+                                                    OP: {{ op.status_visual }}
                                                 </span>
+                                                {% if op.processo.codigo == '03' and op.tem_execucoes %}<span class="badge bg-success d-block mt-1">Extrusão concluída</span>{% elif op.status == 'CONCLUIDA' or op.status == 'PARCIAL' %}<span class="badge bg-success d-block mt-1">Atividade encerrada</span>{% elif op.status == 'EM_EXECUCAO' %}<span class="badge bg-info text-dark d-block mt-1">Em execução</span>{% else %}<span class="badge bg-secondary d-block mt-1">Aguardando início</span>{% endif %}
                                             </div>
                                         </div>
                                     </div>
@@ -479,7 +480,7 @@
                                 </div>
 
                                 <div class="mt-2 mb-2">
-                                    {% if op.quantidade_apurada %}<strong>Registrado: {{ op.quantidade_realizada }} unidades</strong>{% else %}<strong>Quantidade não apurada</strong>{% endif %}
+                                    {% if op.quantidade_apurada %}<strong>Registrado: {{ op.quantidade_realizada }} unidade{{ op.quantidade_realizada|pluralize }}</strong>{% else %}<strong>Quantidade não apurada</strong>{% endif %}
                                 </div>
                                 {% if op.quantidade_apurada and op.quantidade_planejada > 0 and op.processo.codigo != '06' %}
                                     {% if op.quantidade_realizada >= op.quantidade_planejada %}
@@ -501,6 +502,9 @@
                                     {% else %}
                                         <div class="small text-secondary mb-2">Faltam <strong>{{ op.saldo_remanescente }} un</strong> para a meta.</div>
                                     {% endif %}
+                                {% endif %}
+                                {% if op.processo.codigo == '03' and op.tem_execucoes %}
+                                <p class="alert alert-info py-2 px-3 mb-2" role="status"><strong>Extrusão registrada e concluída.</strong> O manuseio dos tarugos produzidos está disponível acima. A OP será encerrada no fechamento do turno.</p>
                                 {% endif %}
                                 {% if not fechamento_hoje and op.processo.codigo != '06' %}
                                 <a href="{% url 'bladder:producao_registrar' op.pk %}" class="btn btn-success fw-bold touch-btn mb-2 w-100">REGISTRAR PRODUÇÃO</a>
@@ -572,7 +576,7 @@
                                                         </tr>
                                                         <tr>
                                                             <td class="text-muted">Equipamento:</td>
-                                                            <td>{% if op.processo.maquina %}{{ op.processo.maquina.nome }}{% else %}{{ op.processo.nome }}{% endif %}</td>
+                                                            <td>{% if op.processo.maquina %}{{ op.processo.maquina.nome }}{% elif op.processo.tipo == 'MANUAL' %}Não se aplica{% else %}Não definida no cadastro{% endif %}</td>
                                                         </tr>
                                                         <tr>
                                                             <td class="text-muted">Meta do Turno:</td>

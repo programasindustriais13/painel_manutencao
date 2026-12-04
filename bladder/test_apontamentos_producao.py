@@ -61,7 +61,7 @@ class ApontamentosProducaoTestCase(TestCase):
                         temperatura_tcu_1='50.1', temperatura_tcu_2='50.2', temperatura_tcu_3='50.3', temperatura_tcu_4='50.4',
                         **({'tipo_processamento': 'Material normal', 'resfriamento': 'Tanque de água'} if codigo == '03' else {}))
         if codigo == '05':
-            return dict(tempo_vulcanizacao='8.25', temperatura='100.5', pressao='5.5', condicao='Bons', observacoes='Inspeção confirmada')
+            return dict(quantidade_realizada=1, tempo_vulcanizacao='8.25', temperatura='100.5', pressao='5.5', condicao='Bons', observacoes='Inspeção confirmada')
         return dict(lote_produto='000123', materia_prima='Composto 001', lote_material='000999', observacoes='Amostragem real')
 
     def registrar(self, op, dados=None, **kwargs):
@@ -110,7 +110,7 @@ class ApontamentosProducaoTestCase(TestCase):
         self.assertContains(resposta, 'META SUPERADA')
         self.assertContains(resposta, '+1 un acima da meta.')
 
-    def test_card_nao_fabrica_meta_para_aneis_zero_ou_manuseio_legado(self):
+    def test_card_apura_aneis_sem_fabricar_meta_para_manuseio_legado(self):
         aneis = self.op('05', meta=2)
         self.registrar(aneis, self.dados('05'))
         self.op('01', meta=0)
@@ -119,7 +119,8 @@ class ApontamentosProducaoTestCase(TestCase):
         historico_manuseio.save(update_fields=['quantidade_realizada'])
         self.client.force_login(self.operador)
         resposta = self.client.get(reverse('bladder:operador'))
-        self.assertContains(resposta, 'Quantidade não apurada')
+        self.assertContains(resposta, 'Registrado: 1 unidade')
+        self.assertNotContains(resposta, 'Quantidade não apurada')
         self.assertNotContains(resposta, 'META ATINGIDA')
         self.assertNotContains(resposta, 'META SUPERADA')
 
@@ -201,14 +202,14 @@ class ApontamentosProducaoTestCase(TestCase):
         with self.assertRaises(ValueError):self.registrar(op,self.dados('06'),extrusao_id=ap.pk,amostras=self.medidas(27))
         self.assertEqual(OrdemProducaoBladder.objects.count(),1)
 
-    def test_i_aneis_condicoes_confirmadas_sem_quantidade(self):
+    def test_i_aneis_condicoes_confirmadas_com_quantidade(self):
         op=self.op('05',20)
         for condicao in ['Bons','Parcialmente Bons','Ruins']:
             dados=self.dados('05');dados['condicao']=condicao
-            ap=self.registrar(op,dados);self.assertFalse(ap.quantidade_apurada)
+            ap=self.registrar(op,dados);self.assertTrue(ap.quantidade_apurada)
             self.assertEqual(ap.condicao,condicao);self.assertEqual(ap.pressao,Decimal('5.5'))
-        op.refresh_from_db();self.assertFalse(op.quantidade_apurada);self.assertEqual(op.quantidade_realizada,0)
-        self.assertIn('não apurada',ap.quantidade_display)
+        op.refresh_from_db();self.assertTrue(op.quantidade_apurada);self.assertEqual(op.quantidade_realizada,3)
+        self.assertEqual(ap.quantidade_display, '1 un')
         dados=self.dados('05');dados['condicao']='IA'
         with self.assertRaises(ValueError):self.registrar(op,dados)
 
@@ -233,21 +234,21 @@ class ApontamentosProducaoTestCase(TestCase):
         f=self.fechar(op,22);self.assertEqual(f.itens.get().excedente,2)
         self.assertFalse(SaldoPendenteBladder.objects.exists())
 
-    def test_j_fechamento_aneis_nao_inventa_quantidade_ou_ledger(self):
+    def test_j_fechamento_aneis_consolida_quantidade_e_saldo(self):
         op=self.op('05',20);self.registrar(op)
-        f=self.fechar(op,0);item=f.itens.get()
-        self.assertFalse(item.quantidade_apurada)
-        self.assertEqual(item.saldo_gerado,0)
+        f=self.fechar(op,1);item=f.itens.get()
+        self.assertTrue(item.quantidade_apurada)
+        self.assertEqual(item.saldo_gerado,19)
         self.assertEqual(op.apontamentos.count(),1)
-        self.assertFalse(SaldoPendenteBladder.objects.exists())
+        self.assertEqual(SaldoPendenteBladder.objects.get().quantidade,19)
         self.client.force_login(self.lider)
         response=self.client.get(reverse('bladder:relatorios'))
-        self.assertEqual(response.context['total_programado'],0)
-        self.assertContains(response,'sem quantidade apurada')
+        self.assertEqual(response.context['total_programado'],20)
+        self.assertNotContains(response,'sem quantidade apurada')
         response=self.client.get(reverse('bladder:relatorios_exportar_excel'))
         import openpyxl
         wb=openpyxl.load_workbook(io.BytesIO(response.content))
-        self.assertIn('Quantidade não apurada',wb.sheetnames)
+        self.assertNotIn('Quantidade não apurada',wb.sheetnames)
 
     def test_j_sem_detalhes_preserva_fechamento_manual_e_historicos(self):
         op=self.op('01',5)
@@ -371,12 +372,14 @@ class ApontamentosProducaoTestCase(TestCase):
             self.assertFalse(model_admin.has_change_permission(request,obj))
             self.assertFalse(model_admin.has_delete_permission(request,obj))
 
-    def test_aneis_sem_produto_e_fechamento_sem_apuracao_permanecem_consultaveis(self):
-        op=self.op('05',20);op.produto=None;op.save(update_fields=['produto'])
+    def test_aneis_sem_produto_e_fechamento_apurado_permanecem_consultaveis(self):
+        op=self.op('05',2);op.produto=None;op.save(update_fields=['produto'])
         ap=self.registrar(op,self.dados('05'))
         self.assertIsNone(ap.produto_registrado)
         self.assertIn('Sem produto',str(op))
-        self.fechar(op,0)
+        fechamento=self.fechar(op,1)
+        self.assertEqual(fechamento.itens.get().saldo_gerado,1)
+        self.assertFalse(SaldoPendenteBladder.objects.exists())
         self.client.force_login(self.operador)
         self.assertEqual(self.client.get(reverse('bladder:producao_detalhe',args=[ap.pk])).status_code,200)
 

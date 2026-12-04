@@ -1,0 +1,85 @@
+{% extends "production/base_production.html" %}
+{% block title %}Configuração Banda de Rodagem 2{% endblock %}
+{% block content %}
+<div class="container-fluid p-4">
+  <a href="{% url 'production:xid_config_dashboard' %}" class="btn btn-outline-secondary mb-3">← Central SCADA</a>
+  <h1 class="h3">Banda de Rodagem 2</h1>
+  <p class="text-muted">Os XIDs são consultados somente para leitura. Confirme tipos, unidades e escalas no supervisório antes de homologar.</p>
+  <div class="card mb-4"><div class="card-body">
+    <h2 class="h5 mb-3">Parâmetros do relatório</h2>
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="settings">
+      {% if settings_form.non_field_errors %}<div class="alert alert-danger">{{ settings_form.non_field_errors }}</div>{% endif %}
+      <h3 class="h6">Produção</h3>
+      <div class="row g-3 mb-4">
+        {% for field in settings_form %}{% if field.name == 'minimum_roll_m' or field.name == 'minimum_speed_m_min' %}
+          <div class="col-12 col-md-6"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.errors %}<div class="text-danger small">{{ field.errors }}</div>{% endif %}</div>
+        {% endif %}{% endfor %}
+      </div>
+      <h3 class="h6">pH do relatório</h3>
+      <div class="row g-3 mb-3">
+        {% for field in settings_form %}{% if field.name == 'ph_reference' or field.name == 'ph_min' or field.name == 'ph_max' %}
+          <div class="col-12 col-md-4"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.errors %}<div class="text-danger small">{{ field.errors }}</div>{% endif %}</div>
+        {% endif %}{% endfor %}
+      </div>
+      <div class="form-check mb-4">{{ settings_form.ph_limits_approved }}<label class="form-check-label" for="{{ settings_form.ph_limits_approved.id_for_label }}">{{ settings_form.ph_limits_approved.label }}</label></div>
+      <p class="small text-muted">A aprovação da faixa de pH afeta apenas o relatório; o limite de rolo é estritamente maior que o valor configurado.</p>
+      <button class="btn btn-warning">Salvar parâmetros</button>
+    </form>
+    <div class="border-top mt-4 pt-3">
+      <h3 class="h6">Alertas WhatsApp</h3>
+      <p class="small text-muted">Somente Parada Prolongada e Possível Não Conformidade enviam mensagens. Configure grupos e números de cada alerta no Admin.</p>
+      <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-primary btn-sm" href="{% url 'admin:production_bandaalertroute_changelist' %}">Configurar alertas no Admin</a><a class="btn btn-outline-secondary btn-sm" href="{% url 'production:banda_dry_run' %}">Prévia de alertas (sem envio)</a></div>
+    </div>
+  </div></div>
+  <h2 class="h5">Variáveis SCADA</h2>
+  <div class="table-responsive"><table class="table table-striped align-middle"><thead><tr><th>Variável</th><th>XID / nome / unidade</th><th>Precisão / validade</th><th>Ativa</th><th>Ações</th></tr></thead><tbody>
+    {% for point in points %}<tr>
+      <td><strong>{{ point.key }}</strong><br><small class="text-muted">{{ point.label }}</small></td>
+      <td colspan="4"><form method="post" class="row g-2 align-items-end">{% csrf_token %}<input type="hidden" name="action" value="point"><input type="hidden" name="key" value="{{ point.key }}">
+        <div class="col-12 col-lg-2"><label class="small">XID</label><input class="form-control form-control-sm" name="xid" value="{{ point.xid }}" required></div>
+        <div class="col-12 col-lg-2"><label class="small">Nome</label><input class="form-control form-control-sm" name="label" value="{{ point.label }}" required></div>
+        <div class="col-6 col-lg-1"><label class="small">Unidade</label><input class="form-control form-control-sm" name="unit" value="{{ point.unit }}"></div>
+        <div class="col-6 col-lg-1"><label class="small">Decimais</label><input class="form-control form-control-sm" type="number" min="0" max="8" name="decimals" value="{{ point.decimals }}"></div>
+        <div class="col-6 col-lg-1"><label class="small">Mín.</label><input class="form-control form-control-sm" type="number" step="any" name="valid_min" value="{{ point.valid_min|default_if_none:'' }}"></div>
+        <div class="col-6 col-lg-1"><label class="small">Máx.</label><input class="form-control form-control-sm" type="number" step="any" name="valid_max" value="{{ point.valid_max|default_if_none:'' }}"></div>
+        <div class="col-6 col-lg-1"><label class="small">Validade (s)</label><input class="form-control form-control-sm" type="number" min="1" name="max_age_seconds" value="{{ point.max_age_seconds }}"></div>
+        <div class="col-6 col-lg-1"><label class="small">Ativa</label><input class="form-check-input d-block" type="checkbox" name="active" {% if point.active %}checked{% endif %}></div>
+        <div class="col-12 col-lg-2"><button class="btn btn-warning btn-sm">Salvar</button><button type="button" class="btn btn-outline-primary btn-sm test-point" data-key="{{ point.key }}">Testar</button></div>
+      </form><div class="small test-result" id="test-{{ point.key }}"></div></td>
+    </tr>{% endfor %}
+  </tbody></table></div>
+  <h2 class="h5 mt-4">Catálogo BRE</h2>
+  <p class="small text-muted">Código 28 pendente de identificação. Os limites por modelo permanecem vazios até aprovação. Alterações no catálogo não reescrevem os rolos consolidados.</p>
+  <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Código</th><th>Modelo</th><th>Teste</th><th>Ativo</th><th>Editar</th></tr></thead><tbody>
+    {% for model in models %}<tr><td>{{ model.code }}</td><td>{{ model.name }}</td><td>{{ model.is_test|yesno:"Sim,Não" }}</td><td>{{ model.active|yesno:"Sim,Não" }}</td><td><button type="button" class="btn btn-outline-secondary btn-sm choose-model" data-pk="{{ model.pk }}" data-code="{{ model.code }}" data-name="{{ model.name }}" data-test="{{ model.is_test|yesno:'true,false' }}" data-active="{{ model.active|yesno:'true,false' }}" data-thickness-nominal="{{ model.thickness_nominal|default_if_none:'' }}" data-thickness-min="{{ model.thickness_min|default_if_none:'' }}" data-thickness-max="{{ model.thickness_max|default_if_none:'' }}" data-speed-nominal="{{ model.speed_nominal|default_if_none:'' }}" data-speed-min="{{ model.speed_min|default_if_none:'' }}" data-speed-max="{{ model.speed_max|default_if_none:'' }}" data-temperature-min="{{ model.temperature_min|default_if_none:'' }}" data-temperature-max="{{ model.temperature_max|default_if_none:'' }}">Editar</button></td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="card" id="model-form"><div class="card-body"><h3 class="h6">Adicionar ou editar modelo</h3>
+    <form method="post" class="row g-2" id="banda-model-form">{% csrf_token %}<input type="hidden" name="action" value="model"><input type="hidden" name="pk" value="">
+      {% for field in model_form %}<div class="col-6 col-md-3"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}</div>{% endfor %}
+      <div class="col-12"><button class="btn btn-warning">Salvar modelo</button></div>
+    </form></div></div>
+</div>
+{% endblock %}
+{% block extra_js %}<script>
+document.querySelectorAll('.test-point').forEach(button => button.addEventListener('click', async () => {
+  const form = new FormData(); form.append('key', button.dataset.key);
+  const token = document.querySelector('[name=csrfmiddlewaretoken]').value;
+  const target = document.getElementById('test-' + button.dataset.key);
+  target.textContent = 'Consultando SCADA…';
+  try { const response = await fetch('{% url "production:banda_test_point" %}', {method: 'POST', headers: {'X-CSRFToken': token}, body: form});
+    target.textContent = JSON.stringify(await response.json());
+  } catch (error) { target.textContent = 'Comunicação indisponível.'; }
+}));
+document.querySelectorAll('.choose-model').forEach(button => button.addEventListener('click', () => {
+  const form = document.getElementById('banda-model-form');
+  form.elements.pk.value = button.dataset.pk;
+  form.elements.code.value = button.dataset.code;
+  form.elements.name.value = button.dataset.name;
+  form.elements.is_test.checked = button.dataset.test === 'true';
+  form.elements.active.checked = button.dataset.active === 'true';
+  ['thickness_nominal','thickness_min','thickness_max','speed_nominal','speed_min','speed_max','temperature_min','temperature_max'].forEach(name => {
+    form.elements[name].value = button.dataset[name.replace(/_([a-z])/g, (_,letter)=>letter.toUpperCase())] || '';
+  });
+  form.scrollIntoView({behavior:'smooth'});
+}));
+</script>{% endblock %}

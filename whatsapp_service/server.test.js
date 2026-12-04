@@ -4,15 +4,17 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const net = require('node:net');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
 const { setTimeout: delay } = require('node:timers/promises');
 
-async function startService(t) {
+async function startService(t, extraEnv = {}) {
     const listener = net.createServer();
     await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
     const port = listener.address().port;
     await new Promise(resolve => listener.close(resolve));
     const child = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
-        env: { ...process.env, NODE_ENV: 'test', WHATSAPP_TEST_PORT: String(port) },
+        env: { ...process.env, NODE_ENV: 'test', WHATSAPP_TEST_PORT: String(port), ...extraEnv },
         stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
     let logs = '';
@@ -35,7 +37,13 @@ async function startService(t) {
         await delay(100);
     }
     assert.ok(ready, logs);
-    return { base, logs: () => logs };
+    return { base, logs: () => logs, stop: async () => {
+        if (child.exitCode === null) {
+            const closed = new Promise(resolve => child.once('exit', resolve));
+            child.kill();
+            await closed;
+        }
+    } };
 }
 
 test('contrato legado e acompanhamento Bladder compartilham a fila sem duplicar', async (t) => {
@@ -89,4 +97,45 @@ test('consulta de disponibilidade libera proteção após o intervalo sem exigir
     assert.equal((await (await fetch(`${base}/status`)).json()).circuitTripped, true);
     await delay(1100);
     assert.equal((await (await fetch(`${base}/status`)).json()).circuitTripped, false);
+});
+
+test('cinco despachos globais por janela; sexta mensagem aguarda na fila compartilhada', async t => {
+    const { base, logs } = await startService(t);
+    const send = body => fetch(`${base}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const bodies = [
+        { numero: '5585999999999', mensagem: 'Manutenção 1' },
+        { numero: '5585999999999', mensagem: 'Manutenção 2' },
+        { numero: '5585999999999', mensagem: 'Produção' },
+        { numero: '5585999999999', mensagem: 'Bladder', origem: 'bladder', message_id: 'bladder-00000000-0000-0000-0000-000000000123' },
+        { numero: '123456@g.us', mensagem: 'Banda 1', origem: 'banda_rodagem_2', message_id: 'banda-00000000-0000-0000-0000-000000000123' },
+        { numero: '123456@g.us', mensagem: 'Banda 2', origem: 'banda_rodagem_2', message_id: 'banda-00000000-0000-0000-0000-000000000124' },
+    ];
+    for (const body of bodies) assert.equal((await send(body)).status, 202);
+    await delay(120);
+    assert.equal((logs().match(/\[MOCK SEND\]/g) || []).length, 5);
+    const queued = await (await fetch(`${base}/messages/banda-00000000-0000-0000-0000-000000000124`)).json();
+    assert.equal(queued.status, 'queued');
+    await delay(1100);
+    assert.equal((logs().match(/\[MOCK SEND\]/g) || []).length, 6);
+    assert.equal((await send(bodies[5])).status, 200);
+    assert.equal((logs().match(/\[MOCK SEND\]/g) || []).length, 6);
+});
+
+test('nova instância recupera a janela global persistida', async t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'banda-rate-'));
+    t.after(() => fs.rmSync(directory, {recursive:true, force:true}));
+    const stateFile = path.join(directory, 'dispatch.json');
+    const env = {WHATSAPP_DISPATCH_STATE_FILE:stateFile, WHATSAPP_TEST_WINDOW_MS:'3000'};
+    const first = await startService(t, env);
+    const send = (base, index) => fetch(`${base}/send`, {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({numero:'123456@g.us',mensagem:`Janela ${index}`})});
+    for (let index=0; index<5; index++) assert.equal((await send(first.base,index)).status,202);
+    await delay(150);
+    assert.equal((first.logs().match(/\[MOCK SEND\]/g)||[]).length,5);
+    const second = await startService(t, env);
+    assert.equal((await send(second.base,6)).status,202);
+    await delay(120);
+    assert.equal((second.logs().match(/\[MOCK SEND\]/g)||[]).length,0);
+    await delay(3100);
+    assert.equal((second.logs().match(/\[MOCK SEND\]/g)||[]).length,1);
 });
