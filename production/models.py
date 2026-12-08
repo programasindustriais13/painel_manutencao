@@ -1371,6 +1371,66 @@ class ProductionShiftAccumulated(models.Model):
         return f"{self.date} [{self.shift.nome}] {self.cavity_config.nome}: {self.quantity_accumulated} pneus"
 
 
+class ProductionCavityCounterCursor(models.Model):
+    """Última leitura do contador, preservada entre turnos e reinícios do coletor."""
+
+    cavity_config = models.OneToOneField(
+        ProductionCavityConfig, on_delete=models.CASCADE, related_name="production_counter_cursor"
+    )
+    last_counter = models.PositiveIntegerField()
+    last_scada_ts = models.BigIntegerField()
+    last_model_key = models.CharField(max_length=100, default="unknown")
+    initialized_at = models.DateTimeField()
+    last_observed_at = models.DateTimeField()
+
+    class Meta:
+        verbose_name = "Cursor de produção da cavidade"
+        verbose_name_plural = "Cursores de produção das cavidades"
+
+
+class ProductionModelIncrement(models.Model):
+    """Quantidade imutável atribuída ao modelo observado em uma leitura do contador."""
+
+    SOURCE_CHOICES = [
+        ("LOCAL", "Matriz instalada localmente"),
+        ("SCADA", "Matriz identificada pelo SCADA"),
+        ("UNKNOWN", "Modelo não informado"),
+        ("TRANSITION", "Troca entre leituras"),
+    ]
+
+    cavity_config = models.ForeignKey(
+        ProductionCavityConfig, on_delete=models.CASCADE, related_name="model_increments"
+    )
+    shift = models.ForeignKey(ProductionShift, on_delete=models.PROTECT, null=True, blank=True)
+    shift_started_at = models.DateTimeField(db_index=True)
+    observed_at = models.DateTimeField(db_index=True)
+    recorded_at = models.DateTimeField(default=timezone.now)
+    scada_ts = models.BigIntegerField()
+    counter_before = models.PositiveIntegerField()
+    counter_after = models.PositiveIntegerField()
+    quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    matrix_catalog = models.ForeignKey(
+        "ProductionMatrixCatalog", on_delete=models.SET_NULL, null=True, blank=True
+    )
+    model_key = models.CharField(max_length=100)
+    model_name = models.CharField(max_length=150)
+    source = models.CharField(max_length=12, choices=SOURCE_CHOICES)
+    raw_matrix = models.CharField(max_length=100, blank=True)
+
+    class Meta:
+        verbose_name = "Incremento de produção por modelo"
+        verbose_name_plural = "Incrementos de produção por modelo"
+        ordering = ["-observed_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cavity_config", "scada_ts"], name="uniq_prod_model_increment_cavity_ts"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.cavity_config}: +{self.quantity} {self.model_name}"
+
+
 class ProductionMatrixSize(models.Model):
     medida = models.CharField(
         max_length=50,

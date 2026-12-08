@@ -29,6 +29,8 @@ from .models import (
     ProductionParameterAnomalyEvent,
     ProductionCycle,
     ProductionShiftAccumulated,
+    ProductionCavityCounterCursor,
+    ProductionModelIncrement,
     ProductionMatrixCatalog,
     ProductionTarget,
     ProductionMatrixSize,
@@ -58,6 +60,8 @@ def get_active_shift(at_datetime=None) -> Dict[str, Any]:
         at_datetime = timezone.localtime()
     elif timezone.is_naive(at_datetime):
         at_datetime = timezone.make_aware(at_datetime)
+    else:
+        at_datetime = timezone.localtime(at_datetime)
 
     active_shifts = list(ProductionShift.objects.filter(ativo=True).order_by("ordem_exibicao", "horario_inicial"))
     if not active_shifts:
@@ -1015,7 +1019,108 @@ class ProductionStateService:
 
         return cavities_list, total_prod, total_meta, total_percent, total_percent_bar
 
+    @staticmethod
+    def _model_for_counter_reading(cav, raw_matrix, observed_at):
+        """Matriz local vigente prevalece; código SCADA 0 não identifica um modelo."""
+        installation = getattr(cav, "local_matrix_installation", None)
+        matrix = None
+        if installation and installation.updated_at <= observed_at:
+            matrix = installation.matrix_catalog
+        elif installation and installation.updated_at > observed_at:
+            prior_event = ProductionCavityMatrixInstallationEvent.objects.filter(
+                cavity_config=cav, changed_at__lte=observed_at
+            ).select_related("matrix_catalog").order_by("-changed_at", "-id").first()
+            matrix = prior_event.matrix_catalog if prior_event else None
+        if matrix:
+            label = matrix.nome_exibicao or matrix.nome_scada or matrix.produto or matrix.descricao or matrix.codigo
+            return f"catalog:{matrix.pk}", str(label)[:150], "LOCAL", matrix
+
+        code = normalize_matrix_value(raw_matrix)
+        if code and code != "0":
+            resolved = resolve_matrix_product_display(code)
+            matrix = resolved["catalog_obj"]
+            if matrix:
+                return f"catalog:{matrix.pk}", str(resolved["display"])[:150], "SCADA", matrix
+        return "unknown", "Modelo não informado", "UNKNOWN", None
+
     @classmethod
+    def _capture_model_increment(cls, cav, counter, scada_ts, raw_matrix, now):
+        """Grava somente deltas novos; nunca transfere produção antiga após troca."""
+        observed_at = timezone.localtime(now)
+        try:
+            point_time = datetime.fromtimestamp(scada_ts / 1000, tz=timezone.get_current_timezone())
+            if 2020 <= point_time.year <= observed_at.year + 1 and point_time <= observed_at + timedelta(minutes=5):
+                observed_at = point_time
+        except (OverflowError, OSError, ValueError):
+            pass
+
+        model_key, model_name, source, matrix = cls._model_for_counter_reading(
+            cav, raw_matrix, observed_at
+        )
+        observed_model_key = model_key
+        cursor, created = ProductionCavityCounterCursor.objects.select_for_update().get_or_create(
+            cavity_config=cav,
+            defaults={
+                "last_counter": counter,
+                "last_scada_ts": scada_ts,
+                "last_model_key": model_key,
+                "initialized_at": now,
+                "last_observed_at": observed_at,
+            },
+        )
+        if created:
+            # O contador inicial pode incluir pneus anteriores à instalação do rastreamento.
+            return
+
+        if scada_ts <= cursor.last_scada_ts:
+            # A matriz pode ser instalada enquanto o contador permanece parado.
+            if counter == cursor.last_counter and model_key != cursor.last_model_key:
+                cursor.last_model_key = model_key
+                cursor.save(update_fields=["last_model_key"])
+            return
+
+        previous_counter = cursor.last_counter
+        reset = counter < previous_counter
+        quantity = counter if reset else counter - previous_counter
+        if quantity > 0:
+            shift_info = get_active_shift(observed_at)
+            if model_key == "unknown":
+                source = "UNKNOWN"
+            elif not reset and (
+                cursor.last_model_key != model_key
+                or cursor.last_observed_at < shift_info["shift_start_dt"]
+            ):
+                # Matriz ou turno mudou entre leituras: intervalo ambíguo.
+                model_key, model_name, source, matrix = (
+                    "unknown", "Modelo não informado", "TRANSITION", None
+                )
+            ProductionModelIncrement.objects.create(
+                cavity_config=cav,
+                shift=shift_info.get("shift_obj"),
+                shift_started_at=shift_info["shift_start_dt"],
+                observed_at=observed_at,
+                recorded_at=now,
+                scada_ts=scada_ts,
+                counter_before=previous_counter,
+                counter_after=counter,
+                quantity=quantity,
+                matrix_catalog=matrix,
+                model_key=model_key,
+                model_name=model_name,
+                source=source,
+                raw_matrix=str(raw_matrix or "")[:100],
+            )
+
+        cursor.last_counter = counter
+        cursor.last_scada_ts = scada_ts
+        cursor.last_model_key = observed_model_key
+        cursor.last_observed_at = observed_at
+        cursor.save(update_fields=[
+            "last_counter", "last_scada_ts", "last_model_key", "last_observed_at"
+        ])
+
+    @classmethod
+    @transaction.atomic(using="default", savepoint=False)
     def process_incremental_production(cls, cav: ProductionCavityConfig, scada_values: Dict[str, Any], now=None):
         """
         Processa o acúmulo incremental de produção por cavidade e turno com suporte a resets e trocas de matriz/bladder.
@@ -1036,10 +1141,18 @@ class ProductionStateService:
             return
 
         c_prod = int(raw_val)
-        ts_ms = prod_entry.get("timestamp") or int(now.timestamp() * 1000)
+        if c_prod < 0:
+            return
+        ts_ms = int(prod_entry.get("ts") or prod_entry.get("timestamp") or now.timestamp() * 1000)
 
         mat_entry = scada_values.get(cav.xid_matriz) if cav.xid_matriz else None
         mat_val = str(mat_entry.get("str_value", mat_entry.get("value", ""))).strip() if mat_entry else ""
+
+        # A leitura da matriz não pode classificar produção com timestamp anterior.
+        matrix_for_increment = mat_val
+        if mat_entry and mat_entry.get("ts") and int(mat_entry["ts"]) > ts_ms:
+            matrix_for_increment = ""
+        cls._capture_model_increment(cav, c_prod, ts_ms, matrix_for_increment, now)
 
         prod_spec_entry = scada_values.get(cav.xid_produto) if cav.xid_produto else None
         prod_val = str(prod_spec_entry.get("str_value", prod_spec_entry.get("value", ""))).strip() if prod_spec_entry else ""
@@ -1054,7 +1167,7 @@ class ProductionStateService:
         if not shift_obj:
             return
 
-        today_date = now.date()
+        today_date = timezone.localtime(now).date()
 
         accumulated, _ = ProductionShiftAccumulated.objects.get_or_create(
             date=today_date,
@@ -1113,8 +1226,8 @@ class ProductionStateService:
                 last_scada_ts=ts_ms
             )
 
-            # Acumulado no turno: preserva o valor acumulado anterior no turno e adiciona os pneus pós-reset
-            accumulated.quantity_accumulated += c_prod
+            # Troca de matriz/bladder sem reset não recria a produção anterior.
+            accumulated.quantity_accumulated += increment
         else:
             if not active_cycle:
                 active_cycle = ProductionCycle.objects.create(
@@ -1412,7 +1525,7 @@ class ProductionStateService:
         """
         configs = list(
             ProductionMachineConfig.objects.select_related("machine", "machine__setor")
-            .prefetch_related("cavities")
+            .prefetch_related("cavities__local_matrix_installation__matrix_catalog")
             .order_by("ordem_exibicao", "machine__nome")
         )
 

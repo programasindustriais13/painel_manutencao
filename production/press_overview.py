@@ -1,17 +1,17 @@
-"""Resumo operacional das prensas baseado nos acumulados já usados pela produção."""
+"""Resumo operacional das prensas e dos incrementos atribuídos a cada modelo."""
 
 from collections import defaultdict
-from bisect import bisect_right
 from datetime import datetime, time, timedelta
 
+from django.db.models import Sum
 from django.utils import timezone
 
 from .models import (
-    ProductionCavityMatrixInstallation,
-    ProductionCavityMatrixInstallationEvent,
+    ProductionCavityCounterCursor,
+    ProductionModelIncrement,
     ProductionShiftAccumulated,
 )
-from .services import get_active_shift, get_previous_shift, resolve_matrix_product_display
+from .services import get_active_shift, get_previous_shift
 
 
 PERIOD_LABELS = {
@@ -109,54 +109,66 @@ def build_overview(state, period):
 
     rows = list(rows)
     current = period["key"] == "turno_atual"
-    by_cavity = defaultdict(int)
-    historical_models = defaultdict(int)
-    labels_by_cavity = defaultdict(set)
-
-    if not current and rows:
-        latest_update = max(row.updated_at for row in rows)
-        installations = {
-            installation.cavity_config_id: installation
-            for installation in ProductionCavityMatrixInstallation.objects.filter(
-                cavity_config_id__in=cavity_ids
-            ).select_related("matrix_catalog")
-        }
-        events_by_cavity = defaultdict(list)
-        for event in ProductionCavityMatrixInstallationEvent.objects.filter(
-            cavity_config_id__in=cavity_ids,
-            changed_at__lte=latest_update,
-        ).select_related("matrix_catalog").order_by("cavity_config_id", "changed_at", "id"):
-            events_by_cavity[event.cavity_config_id].append(event)
-        event_times = {
-            cavity_id: [event.changed_at for event in events]
-            for cavity_id, events in events_by_cavity.items()
-        }
-
-        def historical_label(row):
-            events = events_by_cavity.get(row.cavity_config_id, ())
-            if events:
-                index = bisect_right(event_times[row.cavity_config_id], row.updated_at) - 1
-                if index >= 0:
-                    matrix = events[index].matrix_catalog
-                    return matrix.nome_exibicao or matrix.nome_scada or matrix.produto or matrix.descricao or matrix.codigo
-            installation = installations.get(row.cavity_config_id)
-            if installation and installation.updated_at <= row.updated_at:
-                matrix = installation.matrix_catalog
-                return matrix.nome_exibicao or matrix.nome_scada or matrix.produto or matrix.descricao or matrix.codigo
-            raw_matrix = (row.matriz or "").strip()
-            if raw_matrix and raw_matrix != "0":
-                return resolve_matrix_product_display(raw_matrix)["display"]
-            return "Modelo não informado"
+    legacy_by_cavity = defaultdict(int)
 
     for row in rows:
-        by_cavity[row.cavity_config_id] += row.quantity_accumulated
-        if not current:
-            label = historical_label(row)
-            historical_models[label] += row.quantity_accumulated
-            if row.quantity_accumulated:
-                labels_by_cavity[row.cavity_config_id].add(label)
+        legacy_by_cavity[row.cavity_config_id] += row.quantity_accumulated
+
+    # O cursor indica se o período inteiro foi acompanhado. Antes dele, não
+    # atribuímos o residual de um turno parcial à matriz vista posteriormente.
+    cursors = {
+        cursor.cavity_config_id: cursor
+        for cursor in ProductionCavityCounterCursor.objects.filter(
+            cavity_config_id__in=cavity_ids
+        )
+    }
+    tracked = ProductionModelIncrement.objects.filter(cavity_config_id__in=cavity_ids)
+    if period["key"] in {"turno_atual", "turno_anterior"}:
+        tracked = tracked.filter(shift_started_at=start)
+    else:
+        # Os acumulados antigos são diários, inclusive no filtro personalizado.
+        day_start = timezone.make_aware(datetime.combine(start.date(), time.min))
+        day_end = timezone.make_aware(datetime.combine(end.date(), time.max))
+        tracked = tracked.filter(observed_at__range=(day_start, day_end))
+        start = day_start
+    tracked_by_cavity = defaultdict(list)
+    for increment in tracked.order_by().values(
+        "cavity_config_id", "model_key", "model_name"
+    ).annotate(quantity=Sum("quantity")):
+        tracked_by_cavity[increment["cavity_config_id"]].append(increment)
 
     model_totals = defaultdict(int)
+    model_names = {"unknown": "Modelo não informado"}
+    quantities = {}
+    keys_by_cavity = defaultdict(set)
+    partial_tracking = False
+    for cavity_id in cavity_ids:
+        cursor = cursors.get(cavity_id)
+        increments = tracked_by_cavity[cavity_id]
+        tracked_total = sum(item["quantity"] for item in increments)
+        legacy_total = legacy_by_cavity[cavity_id]
+        fully_tracked = bool(cursor and cursor.initialized_at <= start)
+        if fully_tracked or increments:
+            quantity = tracked_total if fully_tracked else max(legacy_total, tracked_total)
+            for item in increments:
+                model_totals[item["model_key"]] += item["quantity"]
+                model_names[item["model_key"]] = item["model_name"]
+                keys_by_cavity[cavity_id].add(item["model_key"])
+            if not fully_tracked:
+                partial_tracking = True
+                residual = max(0, quantity - tracked_total)
+                if residual:
+                    model_totals["unknown"] += residual
+                    keys_by_cavity[cavity_id].add("unknown")
+        else:
+            quantity = legacy_total
+            if quantity:
+                model_totals["unknown"] += quantity
+                keys_by_cavity[cavity_id].add("unknown")
+            if current:
+                partial_tracking = True
+        quantities[cavity_id] = quantity
+
     configured_cavities = 0
     for machine in machines:
         machine["overview_total"] = 0
@@ -166,28 +178,32 @@ def build_overview(state, period):
                 cavity["overview_quantity"] = None
                 continue
             configured_cavities += 1
-            quantity = by_cavity.get(cavity_id, 0)
-            if current and cavity_id not in by_cavity:
-                quantity = cavity.get("producao_turno") or 0
-            cavity["overview_quantity"] = quantity
-            labels = labels_by_cavity.get(cavity_id, set())
-            cavity["overview_model_name"] = (
-                next(iter(labels)) if len(labels) == 1 else
-                "Vários modelos" if labels else cavity.get("matriz_nome") or "Não informado"
+            quantity = quantities[cavity_id]
+            fully_tracked = bool(
+                cursors.get(cavity_id) and cursors[cavity_id].initialized_at <= start
             )
-            machine["overview_total"] += quantity
+            if current and not fully_tracked and cavity_id not in legacy_by_cavity and cavity_id not in tracked_by_cavity:
+                quantity = cavity.get("producao_turno") or 0
+                quantities[cavity_id] = quantity
+            if current and not fully_tracked and cavity_id not in legacy_by_cavity and cavity_id not in tracked_by_cavity and quantity:
+                model_totals["unknown"] += quantity
+                keys_by_cavity[cavity_id].add("unknown")
+            cavity["overview_quantity"] = quantity
+            keys = keys_by_cavity.get(cavity_id, set())
+            # No turno atual o card mostra a matriz instalada agora. A
+            # distribuição da produção permanece baseada nos incrementos.
             if current:
-                matrix = (cavity.get("matriz") or "").strip()
-                label = (cavity.get("matriz_nome") or "Modelo não informado") if matrix and matrix != "0" else "Modelo não informado"
-                model_totals[label] += quantity
-
-    if not current:
-        for label, quantity in historical_models.items():
-            model_totals[label] += quantity
+                cavity["overview_model_name"] = cavity.get("matriz_nome") or "Não informado"
+            else:
+                cavity["overview_model_name"] = (
+                    model_names[next(iter(keys))] if len(keys) == 1 else
+                    "Vários modelos" if keys else cavity.get("matriz_nome") or "Não informado"
+                )
+            machine["overview_total"] += quantity
 
     models = sorted(
-        ({"name": label, "quantity": quantity}
-         for label, quantity in model_totals.items() if quantity),
+        ({"name": model_names[key], "quantity": quantity}
+         for key, quantity in model_totals.items() if quantity),
         key=lambda item: (item["name"] == "Modelo não informado", -item["quantity"], item["name"]),
     )
     total = sum(machine["overview_total"] for machine in machines)
@@ -199,5 +215,6 @@ def build_overview(state, period):
         "total_cavities": sum(len(m["cavidades"]) for m in machines),
         "models": models,
         "models_count": len(models),
+        "partial_tracking": partial_tracking,
         "period": period,
     }

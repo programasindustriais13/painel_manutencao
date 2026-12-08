@@ -40,6 +40,8 @@ class ScadaRouter:
         "productionparameteranomalyevent",
         "productioncycle",
         "productionshiftaccumulated",
+        "productioncavitycountercursor",
+        "productionmodelincrement",
         "productionmatrixcatalog",
         "productiontarget",
         "productionmatrixsize",

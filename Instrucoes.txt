@@ -5208,3 +5208,19 @@ AJUSTES ADICIONAIS BLADDER (03/12/2026)
 - Em Anéis sem produto vinculado (modelo exibido como GERAL), eventual déficit permanece no item de fechamento da OP, sem incorporação automática em outra OP.
 - Erros de movimentação, inclusive possível entrada duplicada, aparecem na subjanela "Movimentação de Bladders Acabados" ao reabri-la, com os campos preservados quando houver rascunho local.
 - Nenhuma migração adicional é necessária para esses dois ajustes. Nenhum teste foi executado, conforme solicitação; a validação será manual.
+
+PRODUÇÃO POR MATRIZ EM CADA INCREMENTO (08/12/2026)
+--------------------------------------------------------------------------------
+- O coletor passa a registrar cada avanço do contador por cavidade com turno, matriz identificada e quantidade; migração aditiva `production 0034` cria cursor e histórico dos incrementos.
+- Troca de matriz durante o turno preserva a produção da matriz anterior. Avanço ambíguo entre duas leituras ou sem matriz fica em “Modelo não informado”; instalação posterior não altera registros anteriores.
+- O painel soma os novos incrementos por modelo. Quantidades anteriores ao início do rastreamento continuam no total, mas ficam sem modelo identificado; períodos antigos não são reclassificados por suposição.
+- O roteador de migrações recebeu os dois novos modelos na lista local. A primeira execução da migração 0034 foi registrada sem criar tabelas; a marcação foi revertida com `--fake` e a migração reaplicada no SQLite local. As duas tabelas foram confirmadas no esquema.
+- Após implantação futura, aplicar `python manage.py migrate` no servidor antes de reiniciar a aplicação e o coletor. Nenhum teste de dados no banco foi executado; a validação funcional fica para o usuário.
+- Validação sem banco: `manage.py check` e sete testes unitários com ORM simulado passaram; migração carregada e sem divergência de modelo no app `production`.
+
+MATRIZ ATUAL NOS CARDS DO PAINEL (08/12/2026)
+--------------------------------------------------------------------------------
+- No turno atual, cada card volta a mostrar a matriz instalada na cavidade. A distribuição “Por modelo” continua conservadora e mantém em “Modelo não informado” os pneus sem atribuição segura.
+- A nova cópia local do SQLite, ainda sem a migração 0034, confirmou as instalações das cavidades 3 e 4 da PRENSA BOM 02: PNEU WINGS 100/90-18 e PNEU HOPPER 80/100-18. A migração 0034 foi aplicada a essa cópia após a análise; as duas tabelas foram confirmadas.
+- “Indeterminado” é o estado operacional da cavidade quando falta leitura válida do ponto SCADA de motivo de parada; não indica modelo ou matriz desconhecida.
+- Validação: sete testes unitários sem banco e `manage.py check` passaram. A conferência visual e dos dados em operação permanece manual.

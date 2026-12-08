@@ -115,6 +115,7 @@
     {% if period.error %}<p class="notice" role="alert">{{ period.error }} Exibindo o turno atual.</p>{% endif %}
     {% if scada_offline %}<p class="notice" role="status">Sem comunicação com o SCADA. Os estados atuais podem estar indisponíveis.</p>{% endif %}
     {% if period.day_granularity %}<p class="notice">Os acumulados históricos são registrados por dia e turno. Horários parciais do filtro são exibidos por dia completo.</p>{% endif %}
+    {% if partial_tracking %}<p class="notice">O rastreamento começou durante este período. A produção anterior sem registro de modelo aparece em “Modelo não informado”.</p>{% endif %}
 
     <section class="kpis" aria-label="Totais da produção">
         <div class="kpi"><div class="kpi-label">Pneus produzidos</div><div class="kpi-value">{{ total_production }}</div><div class="kpi-detail">{{ period.label|lower }}</div></div>
@@ -149,7 +150,7 @@
         </article>
         {% endfor %}
     </section>
-    <p class="footnote">Os estados das prensas são atuais. Nos períodos históricos, o modelo vem da instalação local vigente na última atualização de cada acumulado, ou da matriz SCADA quando disponível. Trocas de matriz dentro do mesmo acumulado não são separadas.</p>
+    <p class="footnote">Os estados das prensas e a matriz exibida nos cards do turno atual são atuais. A produção registrada após a ativação deste rastreamento é separada por matriz a cada leitura do contador. Quantidades anteriores ao rastreamento ou produzidas entre duas leituras com troca de matriz ficam em “Modelo não informado”. Períodos antigos ainda usam os acumulados históricos.</p>
 </main>
 <dialog id="models-dialog" aria-labelledby="models-title">
     <div class="dialog-head"><h2 id="models-title">Produção por modelo</h2><button type="button" onclick="this.closest('dialog').close()" aria-label="Fechar">×</button></div>

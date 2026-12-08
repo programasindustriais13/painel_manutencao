@@ -20,6 +20,8 @@ from .models import (
     ProductionParameterAnomalyEvent,
     ProductionCycle,
     ProductionShiftAccumulated,
+    ProductionCavityCounterCursor,
+    ProductionModelIncrement,
     ProductionMatrixCatalog,
     ProductionTarget,
     ProductionMatrixSize,
@@ -471,6 +473,34 @@ class ProductionShiftAccumulatedAdmin(admin.ModelAdmin):
     list_filter = ("date", "shift")
     search_fields = ("cavity_config__nome", "cavity_config__machine_config__machine__nome", "matriz", "produto")
     date_hierarchy = "date"
+
+
+@admin.register(ProductionCavityCounterCursor)
+class ProductionCavityCounterCursorAdmin(admin.ModelAdmin):
+    list_display = ("cavity_config", "last_counter", "last_scada_ts", "last_model_key", "initialized_at", "last_observed_at")
+    search_fields = ("cavity_config__nome", "cavity_config__machine_config__machine__nome")
+    readonly_fields = list_display
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(ProductionModelIncrement)
+class ProductionModelIncrementAdmin(admin.ModelAdmin):
+    list_display = ("observed_at", "shift", "cavity_config", "quantity", "model_name", "source", "counter_before", "counter_after")
+    list_filter = ("shift", "source")
+    search_fields = ("cavity_config__nome", "cavity_config__machine_config__machine__nome", "model_name")
+    readonly_fields = ("cavity_config", "shift", "shift_started_at", "observed_at", "recorded_at", "scada_ts", "counter_before", "counter_after", "quantity", "matrix_catalog", "model_key", "model_name", "source", "raw_matrix")
+    date_hierarchy = "observed_at"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(ProductionMatrixSize)
