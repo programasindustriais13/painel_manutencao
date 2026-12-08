@@ -15,6 +15,7 @@ from django.views.decorators.http import require_POST
 from maintenance.models import Machine
 from .decorators import lider_producao_required, lider_ou_pcp_required, superuser_required, can_edit_matrix, can_edit_shift_target
 from .services import ProductionStateService, PCPCalculationService, BladderTrackingService, ProductionLocalControlService, scada_reader
+from .press_overview import build_overview, resolve_period
 from .services_calandra import CalandraHistoricalService
 from .services_caldeira import CaldeiraHistoricalService, CALDEIRA_VARIABLES_CONFIG
 from .services_caldeira_fast import CaldeiraFastReader
@@ -74,6 +75,22 @@ def production_dashboard(request):
         "nome_exibicao", "codigo"
     )
     return render(request, "production/dashboard.html", state)
+
+
+@lider_producao_required
+def press_overview(request):
+    """Visão compacta das prensas e da produção agregada no período escolhido."""
+    period = resolve_period(request.GET)
+    state = ProductionStateService.get_dashboard_state()
+    state["machines"] = ProductionStateService.build_press_scope_cards(state["machines"])
+    context = build_overview(state, period)
+    context.update({
+        "active_shift": state["active_shift"],
+        "last_updated_str": timezone.localtime().strftime("%d/%m/%Y %H:%M:%S"),
+        "scada_offline": state["scada_offline"],
+        "producing_presses": sum(m["state"] == "PRODUZINDO" for m in context["machines"]),
+    })
+    return render(request, "production/press_overview.html", context)
 
 
 @login_required

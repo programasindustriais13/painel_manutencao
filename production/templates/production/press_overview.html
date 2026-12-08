@@ -1,0 +1,160 @@
+{% load static %}
+<!doctype html>
+<html lang="pt-br">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {% if period.key == 'turno_atual' %}<meta http-equiv="refresh" content="60">{% endif %}
+    <title>Visão geral das prensas · Pneus Freedom</title>
+    <link rel="icon" type="image/png" href="{% static 'maintenance/img/favicon.png' %}">
+    <style>
+        :root { color-scheme: light; --ink:#16283a; --muted:#64798b; --line:#dce8ee; --card:#fff; --blue:#dceef5; --green:#1d936e; --red:#cc626a; --amber:#bd8440; }
+        * { box-sizing:border-box; }
+        body { margin:0; background:linear-gradient(145deg,#e9f5f7 0%,#f3f7fb 48%,#edf1f8 100%); color:var(--ink); font:14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif; }
+        button,input { font:inherit; }
+        a { color:#286c8b; }
+        .overview { width:min(100%, 1920px); margin:auto; padding:16px 20px 22px; }
+        .topbar,.topnav,.heading,.period-bar,.kpis,.models-bar,.press-head,.cavity-head,.cavity-bottom { display:flex; align-items:center; }
+        .topbar,.heading,.press-head,.cavity-bottom { justify-content:space-between; }
+        .topbar { gap:18px; margin-bottom:10px; }
+        .identity { display:flex; align-items:center; gap:11px; font-size:20px; font-weight:750; letter-spacing:-.03em; }
+        .identity::before { content:""; width:10px; height:10px; border-radius:50%; background:#35bda1; box-shadow:0 0 0 5px #d7f5eb; }
+        .topnav { gap:8px; flex-wrap:wrap; }
+        .topnav a { padding:7px 10px; border:1px solid var(--line); border-radius:10px; background:#ffffffc9; text-decoration:none; font-weight:650; white-space:nowrap; }
+        .heading { gap:14px; margin:0 0 11px; }
+        h1 { margin:0; font-size:clamp(20px,2vw,27px); letter-spacing:-.035em; }
+        .subtitle,.timestamp,.small-note { color:var(--muted); font-size:12px; }
+        .timestamp { text-align:right; white-space:nowrap; }
+        .period-bar,.kpi,.models-bar,.press-card { background:#ffffffd9; border:1px solid #fff; box-shadow:0 6px 24px #2c526012; border-radius:16px; }
+        .period-bar { gap:10px; flex-wrap:wrap; padding:9px 12px; margin-bottom:10px; }
+        .period-links { display:flex; flex-wrap:wrap; gap:4px; }
+        .period-links a { padding:7px 10px; border-radius:8px; text-decoration:none; color:#506879; white-space:nowrap; font-size:12px; font-weight:650; }
+        .period-links a.active { background:#d8eef3; color:#16617b; }
+        .custom-filter { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-left:auto; }
+        .custom-filter label { color:var(--muted); font-size:11px; font-weight:700; }
+        .custom-filter input { border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:8px; padding:6px; max-width:175px; font-size:12px; }
+        .custom-filter button,.model-button { background:#277995; color:#fff; border:0; border-radius:8px; padding:7px 10px; font-weight:700; cursor:pointer; white-space:nowrap; }
+        .notice { margin:0 0 9px; padding:7px 10px; border-radius:9px; background:#fff4e8; color:#805524; font-size:12px; }
+        .kpis { gap:10px; margin-bottom:10px; }
+        .kpi { flex:1; min-width:0; padding:10px 14px; }
+        .kpi-label { color:#526b7d; text-transform:uppercase; letter-spacing:.07em; font-size:11px; font-weight:750; }
+        .kpi-value { font-size:clamp(22px,2.1vw,29px); font-weight:800; letter-spacing:-.04em; line-height:1.1; margin-top:4px; }
+        .kpi-detail { color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .models-bar { padding:8px 12px; gap:12px; margin-bottom:10px; min-height:60px; }
+        .models-title { min-width:115px; font-size:16px; font-weight:750; }
+        .model-preview { display:flex; gap:7px; flex:1; min-width:0; }
+        .model-chip { flex:1; min-width:0; background:#f1f7f9; border:1px solid #e3eef2; border-radius:9px; padding:5px 8px; }
+        .model-name { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:#3f6075; }
+        .model-chip strong { font-size:18px; }
+        .model-button { background:#e2f1f5; color:#1d6883; }
+        .press-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+        .press-card { min-width:0; padding:11px; display:flex; flex-direction:column; gap:6px; border-color:var(--line); }
+        .press-card.producing { border-top:3px solid #70cbb0; }
+        .press-card.stopped { border-top:3px solid #e4a2a4; }
+        .press-card.unknown { border-top:3px solid #b8c7d1; }
+        .press-head { gap:6px; }
+        .press-title { margin:0; font-size:17px; font-weight:800; letter-spacing:-.02em; }
+        .status { display:inline-block; padding:4px 8px; border-radius:999px; font-size:12px; font-weight:750; white-space:nowrap; }
+        .status.producing { background:#e0f5ec; color:#167b5e; }
+        .status.stopped { background:#fde9e8; color:#ae4853; }
+        .status.unknown { background:#edf1f4; color:#435d6d; }
+        .press-meta { display:flex; justify-content:space-between; align-items:baseline; gap:6px; color:#526b7d; font-size:13px; }
+        .press-meta strong { color:var(--ink); font-size:17px; }
+        .press-meta a { font-size:12px; white-space:nowrap; }
+        .cavities { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; flex:1; }
+        .cavity { min-width:0; background:#f6f9fb; border:1px solid #e2ebf0; border-radius:9px; padding:8px 9px; text-decoration:none; color:inherit; }
+        .cavity:hover,.cavity:focus-visible { border-color:#91c2d4; background:#f0f9fb; }
+        .cavity-head { justify-content:space-between; gap:3px; }
+        .cavity-name { font-size:12px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .dot { flex:none; width:9px; height:9px; border-radius:50%; background:#9aafbd; }
+        .dot.normal { background:#3db993; } .dot.stopped { background:#df777f; }
+        .cavity-model { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; margin:4px 0; color:#35576c; font-size:12px; font-weight:600; line-height:1.22; overflow-wrap:anywhere; }
+        .cavity-bottom { gap:4px; font-size:12px; color:#526b7d; }
+        .cavity-bottom strong { font-size:18px; line-height:1; color:var(--ink); }
+        .footnote { font-size:11px; color:#698092; margin:8px 2px 0; }
+        dialog { border:1px solid var(--line); border-radius:18px; box-shadow:0 20px 70px #18374644; width:min(520px,calc(100vw - 30px)); max-height:min(80vh,750px); padding:18px; color:var(--ink); }
+        dialog::backdrop { background:#12293688; backdrop-filter:blur(3px); }
+        .dialog-head { display:flex; align-items:center; justify-content:space-between; }
+        .dialog-head h2 { margin:0; font-size:19px; }
+        .dialog-head button { border:0; background:#eff5f7; border-radius:8px; padding:4px 9px; font-size:20px; cursor:pointer; }
+        .model-list { list-style:none; padding:0; margin:14px 0 0; overflow:auto; max-height:58vh; }
+        .model-list li { display:flex; justify-content:space-between; gap:14px; padding:9px 3px; border-bottom:1px solid var(--line); }
+        .model-list strong { white-space:nowrap; }
+        @media (min-width:1500px) and (min-height:900px) { .overview { min-height:100vh; display:flex; flex-direction:column; } .press-grid { flex:1; grid-template-rows:repeat(3,minmax(0,1fr)); } }
+        @media (max-width:1400px) { .press-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } .custom-filter { margin-left:0; } }
+        @media (max-width:760px) { .press-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .kpis { flex-wrap:wrap; } .kpi { flex-basis:calc(50% - 5px); } .model-preview .model-chip:nth-child(n+3) { display:none; } }
+        @media (max-width:530px) { .overview { padding:12px; } .topbar,.heading { align-items:flex-start; flex-direction:column; } .timestamp { text-align:left; } .press-grid { grid-template-columns:1fr; } .cavities { grid-template-columns:repeat(2,minmax(0,1fr)); } .model-preview .model-chip:nth-child(n+2) { display:none; } .models-title { min-width:0; } .custom-filter input { max-width:145px; } }
+    </style>
+</head>
+<body>
+<main class="overview">
+    <div class="topbar">
+        <div class="identity">Pneus Freedom <span style="color:#83a0b1;font-weight:400">/</span> Produção</div>
+        <nav class="topnav" aria-label="Navegação"><a href="{% url 'portal_select' %}">Portal</a><a href="{% url 'production:dashboard' %}">Produção detalhada</a></nav>
+    </div>
+    <div class="heading">
+        <div><h1>Visão geral das prensas</h1><div class="subtitle">Produção de pneus · {{ period.label }} · {{ period.start|date:"d/m/Y H:i" }} a {{ period.end|date:"d/m/Y H:i" }}</div></div>
+        <div class="timestamp">Estados das prensas em tempo real<br>Atualizado em {{ last_updated_str }}</div>
+    </div>
+
+    <section class="period-bar" aria-label="Filtros de período">
+        <div class="period-links">
+            <a href="?periodo=turno_atual" class="{% if period.key == 'turno_atual' %}active{% endif %}">Turno atual</a>
+            <a href="?periodo=turno_anterior" class="{% if period.key == 'turno_anterior' %}active{% endif %}">Turno anterior</a>
+            <a href="?periodo=hoje" class="{% if period.key == 'hoje' %}active{% endif %}">Hoje</a>
+            <a href="?periodo=ontem" class="{% if period.key == 'ontem' %}active{% endif %}">Ontem</a>
+            <a href="?periodo=7d" class="{% if period.key == '7d' %}active{% endif %}">Últimos 7 dias</a>
+        </div>
+        <form class="custom-filter" method="get" action="{% url 'production:press_overview' %}">
+            <label for="inicio">Início</label><input id="inicio" name="inicio" type="datetime-local" value="{{ period.start_input }}" required>
+            <label for="fim">Fim</label><input id="fim" name="fim" type="datetime-local" value="{{ period.end_input }}" required>
+            <button type="submit">Aplicar</button>
+        </form>
+    </section>
+
+    {% if period.error %}<p class="notice" role="alert">{{ period.error }} Exibindo o turno atual.</p>{% endif %}
+    {% if scada_offline %}<p class="notice" role="status">Sem comunicação com o SCADA. Os estados atuais podem estar indisponíveis.</p>{% endif %}
+    {% if period.day_granularity %}<p class="notice">Os acumulados históricos são registrados por dia e turno. Horários parciais do filtro são exibidos por dia completo.</p>{% endif %}
+
+    <section class="kpis" aria-label="Totais da produção">
+        <div class="kpi"><div class="kpi-label">Pneus produzidos</div><div class="kpi-value">{{ total_production }}</div><div class="kpi-detail">{{ period.label|lower }}</div></div>
+        <div class="kpi"><div class="kpi-label">Prensas produzindo</div><div class="kpi-value">{{ producing_presses }}</div><div class="kpi-detail">Estado atual</div></div>
+        <div class="kpi"><div class="kpi-label">Total de prensas</div><div class="kpi-value">{{ total_presses }}</div><div class="kpi-detail">Visão das 12 prensas BOM</div></div>
+        <div class="kpi"><div class="kpi-label">Total de cavidades</div><div class="kpi-value">{{ total_cavities }}</div><div class="kpi-detail">{{ configured_cavities }} configuradas</div></div>
+    </section>
+
+    <section class="models-bar" aria-label="Produção por modelo de pneu">
+        <div class="models-title">Por modelo<br><span class="small-note">{{ models_count }} com produção</span></div>
+        <div class="model-preview">
+            {% for model in models|slice:":3" %}<div class="model-chip" title="{{ model.name }}"><span class="model-name">{{ model.name }}</span><strong>{{ model.quantity }}</strong></div>{% empty %}<span class="small-note">Nenhum pneu registrado no período.</span>{% endfor %}
+        </div>
+        <button class="model-button" type="button" onclick="document.getElementById('models-dialog').showModal()">Ver todos os modelos</button>
+    </section>
+
+    <section class="press-grid" aria-label="Produção por prensa e cavidade">
+        {% for machine in machines %}
+        <article class="press-card {% if machine.state == 'PRODUZINDO' %}producing{% elif machine.state == 'PARADA' %}stopped{% else %}unknown{% endif %}">
+            <div class="press-head"><h2 class="press-title">{{ machine.nome }}</h2><span class="status {% if machine.state == 'PRODUZINDO' %}producing{% elif machine.state == 'PARADA' %}stopped{% else %}unknown{% endif %}">{{ machine.state_label }}</span></div>
+            <div class="press-meta"><span>Produção: <strong>{{ machine.overview_total }}</strong> pneus</span>{% if machine.id %}<a href="{% url 'production:machine_detail' machine.id %}{% if period.key == 'custom' %}?inicio={{ period.start_input|urlencode }}&amp;fim={{ period.end_input|urlencode }}{% else %}?periodo={{ period.key }}{% endif %}" title="Detalhes da prensa">Detalhes ↗</a>{% endif %}</div>
+            <div class="cavities">
+                {% for cavity in machine.cavidades %}
+                {% if cavity.id %}<a class="cavity" href="{% url 'production:cavity_detail' machine.id cavity.id %}" title="{{ cavity.nome }} · {{ cavity.overview_model_name }} · {{ cavity.status_label }}">
+                {% else %}<div class="cavity" title="Cavidade sem configuração">{% endif %}
+                    <div class="cavity-head"><span class="cavity-name">{{ cavity.nome }}</span><span class="dot {% if cavity.status_code == 'NORMAL' %}normal{% elif cavity.status_code == 'PARADA' %}stopped{% endif %}"></span></div>
+                    <span class="cavity-model">{{ cavity.overview_model_name|default:cavity.matriz_nome }}</span>
+                    <div class="cavity-bottom"><span>{{ cavity.status_label }}</span><strong>{% if cavity.overview_quantity == None %}—{% else %}{{ cavity.overview_quantity }}{% endif %}</strong></div>
+                {% if cavity.id %}</a>{% else %}</div>{% endif %}
+                {% endfor %}
+            </div>
+        </article>
+        {% endfor %}
+    </section>
+    <p class="footnote">Os estados das prensas são atuais. Nos períodos históricos, o modelo vem da instalação local vigente na última atualização de cada acumulado, ou da matriz SCADA quando disponível. Trocas de matriz dentro do mesmo acumulado não são separadas.</p>
+</main>
+<dialog id="models-dialog" aria-labelledby="models-title">
+    <div class="dialog-head"><h2 id="models-title">Produção por modelo</h2><button type="button" onclick="this.closest('dialog').close()" aria-label="Fechar">×</button></div>
+    <div class="small-note">{{ period.label }} · {{ total_production }} pneus no total</div>
+    <ul class="model-list">{% for model in models %}<li><span>{{ model.name }}</span><strong>{{ model.quantity }}</strong></li>{% empty %}<li>Sem produção registrada.</li>{% endfor %}</ul>
+</dialog>
+</body>
+</html>

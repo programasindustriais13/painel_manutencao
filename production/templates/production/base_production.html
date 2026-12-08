@@ -481,6 +481,12 @@
                             </a>
                         </li>
                         <li>
+                            <a href="{% url 'production:press_overview' %}" class="sidebar-link {% if request.resolver_match.url_name == 'press_overview' %}active{% endif %}">
+                                <i class="bi bi-grid-3x3-gap"></i>
+                                <span>Dashboard de Prensas</span>
+                            </a>
+                        </li>
+                        <li>
                             <a href="{% url 'production:machine_reports_hub' %}" class="sidebar-link {% if 'relatorios' in request.path %}active{% endif %}">
                                 <i class="bi bi-file-earmark-bar-graph-fill"></i>
                                 <span>Relatórios de Máquinas</span>
@@ -605,6 +611,12 @@
                                 <a href="{% url 'production:dashboard' %}" class="sidebar-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}">
                                     <i class="bi bi-speedometer2"></i>
                                     <span>Dashboard Máquinas</span>
+                                </a>
+                            </li>
+                            <li>
+                                <a href="{% url 'production:press_overview' %}" class="sidebar-link {% if request.resolver_match.url_name == 'press_overview' %}active{% endif %}">
+                                    <i class="bi bi-grid-3x3-gap"></i>
+                                    <span>Dashboard de Prensas</span>
                                 </a>
                             </li>
                             <li>
