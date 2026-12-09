@@ -90,7 +90,7 @@
 <main class="overview">
     <div class="topbar">
         <div class="identity">Pneus Freedom <span style="color:#83a0b1;font-weight:400">/</span> Produção</div>
-        <nav class="topnav" aria-label="Navegação"><a href="{% url 'portal_select' %}">Portal</a><a href="{% url 'production:dashboard' %}">Produção detalhada</a></nav>
+        <nav class="topnav" aria-label="Navegação"><a href="{% url 'production:press_shift_trend' %}?voltar={{ request.get_full_path|urlencode }}">Evolução por turno ↗</a><a href="{% url 'portal_select' %}">Portal</a><a href="{% url 'production:dashboard' %}">Produção detalhada</a></nav>
     </div>
     <div class="heading">
         <div><h1>Visão geral das prensas</h1><div class="subtitle">Produção de pneus · {{ period.label }} · {{ period.start|date:"d/m/Y H:i" }} a {{ period.end|date:"d/m/Y H:i" }}</div></div>

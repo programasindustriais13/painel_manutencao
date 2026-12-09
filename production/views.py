@@ -1,5 +1,5 @@
 import json
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
 from datetime import timedelta, datetime, timezone as dt_timezone
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
@@ -16,6 +16,8 @@ from maintenance.models import Machine
 from .decorators import lider_producao_required, lider_ou_pcp_required, superuser_required, can_edit_matrix, can_edit_shift_target
 from .services import ProductionStateService, PCPCalculationService, BladderTrackingService, ProductionLocalControlService, scada_reader
 from .press_overview import build_overview, resolve_period
+from .shift_trend import build_shift_trend, resolve_trend_period
+from .scada_production_history import ProductionHistoryUnavailable
 from .services_calandra import CalandraHistoricalService
 from .services_caldeira import CaldeiraHistoricalService, CALDEIRA_VARIABLES_CONFIG
 from .services_caldeira_fast import CaldeiraFastReader
@@ -90,6 +92,35 @@ def press_overview(request):
         "scada_offline": state["scada_offline"],
     })
     return render(request, "production/press_overview.html", context)
+
+
+@lider_producao_required
+def press_shift_trend(request):
+    """Evolução por turnos completos com filtro independente do painel."""
+    panel_path = reverse("production:press_overview")
+    try:
+        original = urlsplit(request.GET.get("voltar", ""))
+    except ValueError:
+        original = None
+    if original and not original.scheme and not original.netloc and original.path == panel_path:
+        original_filters = [(key, value) for key, value in parse_qsl(original.query)
+                            if key in {"periodo", "inicio", "fim"}]
+        back_url = panel_path + ("?" + urlencode(original_filters) if original_filters else "")
+    else:
+        back_url = panel_path
+    period = resolve_trend_period(request.GET)
+    try:
+        trend = build_shift_trend(period)
+        history_error = ""
+    except ProductionHistoryUnavailable as exc:
+        trend = None
+        history_error = str(exc)
+    return render(request, "production/shift_trend.html", {
+        "period": period,
+        "trend": trend,
+        "history_error": history_error,
+        "back_url": back_url,
+    })
 
 
 @login_required
