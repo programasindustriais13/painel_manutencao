@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase
 from django.utils import timezone
 
-from .press_overview import build_overview
+from .press_overview import build_overview, resolve_period
 from .routers import ScadaRouter
 from .services import ProductionStateService
 
@@ -97,11 +97,11 @@ class ModelOverviewTests(SimpleTestCase):
             {"cavity_config_id": 7, "quantity": 4, "model_key": "catalog:1", "model_name": "PNEU ANTIGO"},
             {"cavity_config_id": 7, "quantity": 3, "model_key": "catalog:2", "model_name": "PNEU NOVO"},
         ]
-        cursor = SimpleNamespace(
-            cavity_config_id=7,
-            initialized_at=start - timedelta(seconds=1) if initialized_before_period
-            else start + timedelta(seconds=1),
-        )
+        initialized_at = start - timedelta(seconds=1) if initialized_before_period else start + timedelta(seconds=1)
+        cursors = [
+            SimpleNamespace(cavity_config_id=cavity_id, initialized_at=initialized_at)
+            for cavity_id in (7, 8)
+        ]
         row_query = MagicMock()
         row_query.filter.return_value = row_query
         row_query.select_related.return_value = row_query
@@ -110,9 +110,10 @@ class ModelOverviewTests(SimpleTestCase):
         increment_query.filter.return_value = increment_query
         increment_query.order_by.return_value = increment_query
         increment_query.values.return_value.annotate.return_value = increments
+        self.increment_query = increment_query
         with (
             patch("production.press_overview.ProductionShiftAccumulated.objects.filter", return_value=row_query),
-            patch("production.press_overview.ProductionCavityCounterCursor.objects.filter", return_value=[cursor]),
+            patch("production.press_overview.ProductionCavityCounterCursor.objects.filter", return_value=cursors),
             patch("production.press_overview.ProductionModelIncrement.objects.filter", return_value=increment_query),
             patch("production.press_overview.get_active_shift", return_value={"shift_obj": SimpleNamespace(id=3)}),
         ):
@@ -137,10 +138,28 @@ class ModelOverviewTests(SimpleTestCase):
         )
 
     def test_press_count_uses_period_quantities_not_current_state(self):
-        result = self._overview(False, period_key="custom")
+        result = self._overview(True, period_key="custom")
         self.assertEqual(result["presses_with_production"], 1)
         self.assertEqual(result["machines"][0]["state"], "PARADA")
         self.assertEqual(result["machines"][1]["state"], "PRODUZINDO")
+        time_filter = self.increment_query.filter.call_args.kwargs
+        self.assertIn("observed_at__gte", time_filter)
+        self.assertIn("observed_at__lt", time_filter)
+
+    def test_custom_interval_older_than_tracking_is_unavailable(self):
+        result = self._overview(False, period_key="custom")
+        self.assertTrue(result["period_unavailable"])
+        self.assertIsNone(result["total_production"])
+        self.assertIsNone(result["presses_with_production"])
+        self.assertEqual(result["models"], [])
+
+    def test_custom_filter_keeps_hour_precision(self):
+        now = timezone.localtime()
+        start = (now - timedelta(days=2)).strftime("%Y-%m-%dT18:00")
+        end = (now - timedelta(days=1)).strftime("%Y-%m-%dT06:00")
+        period = resolve_period({"inicio": start, "fim": end})
+        self.assertEqual(period["key"], "custom")
+        self.assertFalse(period["day_granularity"])
 
 
 class ModelMigrationRoutingTests(SimpleTestCase):

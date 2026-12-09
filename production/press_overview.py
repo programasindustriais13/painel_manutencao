@@ -86,7 +86,7 @@ def resolve_period(params):
         "start_input": timezone.localtime(start).strftime("%Y-%m-%dT%H:%M"),
         "end_input": timezone.localtime(end).strftime("%Y-%m-%dT%H:%M"),
         "error": error,
-        "day_granularity": requested in {"hoje", "ontem", "7d", "custom"},
+        "day_granularity": requested in {"hoje", "ontem", "7d"},
     }
 
 
@@ -95,38 +95,65 @@ def build_overview(state, period):
     machines = state["machines"]
     cavity_ids = [c["id"] for m in machines for c in m["cavidades"] if c["id"]]
     start, end = period["start"], period["end"]
-    rows = ProductionShiftAccumulated.objects.filter(
-        cavity_config_id__in=cavity_ids,
-        date__range=(start.date(), end.date()),
-    ).select_related("shift")
-
-    if period["key"] in {"turno_atual", "turno_anterior"}:
-        shift_info = get_active_shift(start + timedelta(seconds=1))
-        if shift_info.get("shift_obj"):
-            rows = rows.filter(shift=shift_info["shift_obj"])
-        else:
-            rows = rows.none()
-
-    rows = list(rows)
-    current = period["key"] == "turno_atual"
-    legacy_by_cavity = defaultdict(int)
-
-    for row in rows:
-        legacy_by_cavity[row.cavity_config_id] += row.quantity_accumulated
-
-    # O cursor indica se o período inteiro foi acompanhado. Antes dele, não
-    # atribuímos o residual de um turno parcial à matriz vista posteriormente.
     cursors = {
         cursor.cavity_config_id: cursor
         for cursor in ProductionCavityCounterCursor.objects.filter(
             cavity_config_id__in=cavity_ids
         )
     }
+    exact_custom = period["key"] == "custom"
+    if exact_custom and any(
+        cavity_id not in cursors or cursors[cavity_id].initialized_at > start
+        for cavity_id in cavity_ids
+    ):
+        # O acumulado diário não permite reconstruir um intervalo horário.
+        latest_start = max(
+            (cursor.initialized_at for cursor in cursors.values()), default=None
+        ) if len(cursors) == len(cavity_ids) else None
+        return {
+            "machines": machines,
+            "total_production": None,
+            "presses_with_production": None,
+            "total_presses": len(machines),
+            "configured_cavities": len(cavity_ids),
+            "total_cavities": sum(len(m["cavidades"]) for m in machines),
+            "models": [],
+            "models_count": 0,
+            "partial_tracking": False,
+            "period_unavailable": True,
+            "tracking_available_from": timezone.localtime(latest_start).strftime("%d/%m/%Y %H:%M") if latest_start else None,
+            "period": period,
+        }
+
+    if exact_custom:
+        rows = []
+    else:
+        rows = ProductionShiftAccumulated.objects.filter(
+            cavity_config_id__in=cavity_ids,
+            date__range=(start.date(), end.date()),
+        ).select_related("shift")
+        if period["key"] in {"turno_atual", "turno_anterior"}:
+            shift_info = get_active_shift(start + timedelta(seconds=1))
+            if shift_info.get("shift_obj"):
+                rows = rows.filter(shift=shift_info["shift_obj"])
+            else:
+                rows = rows.none()
+        rows = list(rows)
+
+    current = period["key"] == "turno_atual"
+    legacy_by_cavity = defaultdict(int)
+    for row in rows:
+        legacy_by_cavity[row.cavity_config_id] += row.quantity_accumulated
+
+    # O cursor indica se o período inteiro foi acompanhado. Antes dele, não
+    # atribuímos o residual de um turno parcial à matriz vista posteriormente.
     tracked = ProductionModelIncrement.objects.filter(cavity_config_id__in=cavity_ids)
     if period["key"] in {"turno_atual", "turno_anterior"}:
         tracked = tracked.filter(shift_started_at=start)
+    elif exact_custom:
+        tracked = tracked.filter(observed_at__gte=start, observed_at__lt=end)
     else:
-        # Os acumulados antigos são diários, inclusive no filtro personalizado.
+        # Os atalhos por dia continuam usando os acumulados diários anteriores.
         day_start = timezone.make_aware(datetime.combine(start.date(), time.min))
         day_end = timezone.make_aware(datetime.combine(end.date(), time.max))
         tracked = tracked.filter(observed_at__range=(day_start, day_end))

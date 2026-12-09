@@ -5235,3 +5235,11 @@ PRENSAS COM PRODUÇÃO NO PERÍODO (09/12/2026)
 - O KPI do painel passou de “Prensas produzindo / Estado atual” para “Prensas com produção”, contando as prensas cujo total exibido no filtro é maior que zero.
 - Os estados nos cards das prensas continuam sendo os estados atuais; o KPI usa o mesmo período e os mesmos totais de pneus do painel, inclusive a granularidade diária já indicada nos filtros personalizados.
 - Validação: oito testes unitários sem banco, incluindo prensa parada com produção e prensa produzindo sem produção no período; `manage.py check` sem erros. Sem testes no banco.
+
+FILTRO HORÁRIO DE PRODUÇÃO (09/12/2026)
+--------------------------------------------------------------------------------
+- A cópia local do banco do servidor mostrou 3.523 pneus acumulados em 07/12 e 2.779 em 08/12; os 6.302 exibidos para 07/12 18h–08/12 06h eram a soma dos dois dias inteiros.
+- O rastreamento por leitura da cópia começa apenas em 09/12; acumulados antigos por data/turno e ciclos não permitem reconstruir com segurança as 12 horas do turno noturno.
+- Filtros personalizados agora somam apenas incrementos dentro de início/fim informados. Quando o intervalo começa antes do rastreamento completo das cavidades, os totais ficam indisponíveis com aviso, em vez de mostrar uma soma incorreta.
+- Atalhos por dia conservam os acumulados históricos e o aviso de granularidade diária. Sem alteração de banco ou SCADA.
+- Validação: dez testes unitários sem banco, `manage.py check` e carregamento do template passaram; validação visual e de dados reais fica manual.

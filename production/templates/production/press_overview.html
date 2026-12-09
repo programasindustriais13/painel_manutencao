@@ -116,14 +116,16 @@
     {% if scada_offline %}<p class="notice" role="status">Sem comunicação com o SCADA. Os estados atuais podem estar indisponíveis.</p>{% endif %}
     {% if period.day_granularity %}<p class="notice">Os acumulados históricos são registrados por dia e turno. Horários parciais do filtro são exibidos por dia completo.</p>{% endif %}
     {% if partial_tracking %}<p class="notice">O rastreamento começou durante este período. A produção anterior sem registro de modelo aparece em “Modelo não informado”.</p>{% endif %}
+    {% if period_unavailable %}<p class="notice" role="alert">Não há leituras suficientes para esse intervalo. Os acumulados antigos não permitem apurar horas específicas.{% if tracking_available_from %} Consulte períodos a partir de {{ tracking_available_from }}.{% endif %}</p>{% endif %}
 
     <section class="kpis" aria-label="Totais da produção">
-        <div class="kpi"><div class="kpi-label">Pneus produzidos</div><div class="kpi-value">{{ total_production }}</div><div class="kpi-detail">{{ period.label|lower }}</div></div>
-        <div class="kpi"><div class="kpi-label">Prensas com produção</div><div class="kpi-value">{{ presses_with_production }}</div><div class="kpi-detail">{{ period.label|lower }}</div></div>
+        <div class="kpi"><div class="kpi-label">Pneus produzidos</div><div class="kpi-value">{% if period_unavailable %}—{% else %}{{ total_production }}{% endif %}</div><div class="kpi-detail">{{ period.label|lower }}</div></div>
+        <div class="kpi"><div class="kpi-label">Prensas com produção</div><div class="kpi-value">{% if period_unavailable %}—{% else %}{{ presses_with_production }}{% endif %}</div><div class="kpi-detail">{{ period.label|lower }}</div></div>
         <div class="kpi"><div class="kpi-label">Total de prensas</div><div class="kpi-value">{{ total_presses }}</div><div class="kpi-detail">Visão das 12 prensas BOM</div></div>
         <div class="kpi"><div class="kpi-label">Total de cavidades</div><div class="kpi-value">{{ total_cavities }}</div><div class="kpi-detail">{{ configured_cavities }} configuradas</div></div>
     </section>
 
+    {% if not period_unavailable %}
     <section class="models-bar" aria-label="Produção por modelo de pneu">
         <div class="models-title">Por modelo<br><span class="small-note">{{ models_count }} com produção</span></div>
         <div class="model-preview">
@@ -151,11 +153,14 @@
         {% endfor %}
     </section>
     <p class="footnote">Períodos antigos ainda usam os acumulados históricos.</p>
+    {% endif %}
 </main>
+{% if not period_unavailable %}
 <dialog id="models-dialog" aria-labelledby="models-title">
     <div class="dialog-head"><h2 id="models-title">Produção por modelo</h2><button type="button" onclick="this.closest('dialog').close()" aria-label="Fechar">×</button></div>
     <div class="small-note">{{ period.label }} · {{ total_production }} pneus no total</div>
     <ul class="model-list">{% for model in models %}<li><span>{{ model.name }}</span><strong>{{ model.quantity }}</strong></li>{% empty %}<li>Sem produção registrada.</li>{% endfor %}</ul>
 </dialog>
+{% endif %}
 </body>
 </html>
