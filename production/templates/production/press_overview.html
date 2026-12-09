@@ -114,9 +114,9 @@
 
     {% if period.error %}<p class="notice" role="alert">{{ period.error }} Exibindo o turno atual.</p>{% endif %}
     {% if scada_offline %}<p class="notice" role="status">Sem comunicação com o SCADA. Os estados atuais podem estar indisponíveis.</p>{% endif %}
-    {% if period.day_granularity %}<p class="notice">Os acumulados históricos são registrados por dia e turno. Horários parciais do filtro são exibidos por dia completo.</p>{% endif %}
-    {% if partial_tracking %}<p class="notice">O rastreamento começou durante este período. A produção anterior sem registro de modelo aparece em “Modelo não informado”.</p>{% endif %}
-    {% if period_unavailable %}<p class="notice" role="alert">Não há leituras suficientes para esse intervalo. Os acumulados antigos não permitem apurar horas específicas.{% if tracking_available_from %} Consulte períodos a partir de {{ tracking_available_from }}.{% endif %}</p>{% endif %}
+    {% if period_unavailable %}<p class="notice" role="alert">{{ history_error }}</p>{% endif %}
+    {% if partial_tracking %}<p class="notice">Parte da produção não possui modelo rastreado e aparece em “Modelo não informado”.</p>{% endif %}
+    {% if model_discrepancy %}<p class="notice">Há divergência entre as leituras locais e o histórico do SCADA; a produção dessas cavidades ficou sem modelo atribuído.</p>{% endif %}
 
     <section class="kpis" aria-label="Totais da produção">
         <div class="kpi"><div class="kpi-label">Pneus produzidos</div><div class="kpi-value">{% if period_unavailable %}—{% else %}{{ total_production }}{% endif %}</div><div class="kpi-detail">{{ period.label|lower }}</div></div>
@@ -152,7 +152,6 @@
         </article>
         {% endfor %}
     </section>
-    <p class="footnote">Períodos antigos ainda usam os acumulados históricos.</p>
     {% endif %}
 </main>
 {% if not period_unavailable %}

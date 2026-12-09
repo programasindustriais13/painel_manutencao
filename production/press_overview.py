@@ -7,10 +7,9 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from .models import (
-    ProductionCavityCounterCursor,
     ProductionModelIncrement,
-    ProductionShiftAccumulated,
 )
+from .scada_production_history import ProductionHistoryUnavailable, production_by_cavity
 from .services import get_active_shift, get_previous_shift
 
 
@@ -67,7 +66,7 @@ def resolve_period(params):
     elif requested == "ontem":
         day = now.date() - timedelta(days=1)
         start = timezone.make_aware(datetime.combine(day, time.min))
-        end = timezone.make_aware(datetime.combine(day, time.max))
+        end = timezone.make_aware(datetime.combine(now.date(), time.min))
     elif requested == "7d":
         start = timezone.make_aware(datetime.combine(now.date() - timedelta(days=6), time.min))
         end = now
@@ -86,31 +85,18 @@ def resolve_period(params):
         "start_input": timezone.localtime(start).strftime("%Y-%m-%dT%H:%M"),
         "end_input": timezone.localtime(end).strftime("%Y-%m-%dT%H:%M"),
         "error": error,
-        "day_granularity": requested in {"hoje", "ontem", "7d"},
+        "day_granularity": False,
     }
 
 
 def build_overview(state, period):
-    """Soma cavidades uma vez; todos os níveis usam a mesma quantidade."""
+    """Soma os avanços do SCADA no mesmo intervalo para todos os filtros."""
     machines = state["machines"]
     cavity_ids = [c["id"] for m in machines for c in m["cavidades"] if c["id"]]
-    start, end = period["start"], period["end"]
-    cursors = {
-        cursor.cavity_config_id: cursor
-        for cursor in ProductionCavityCounterCursor.objects.filter(
-            cavity_config_id__in=cavity_ids
-        )
-    }
-    exact_custom = period["key"] == "custom"
-    requires_full_tracking = exact_custom or period["key"] == "turno_anterior"
-    if requires_full_tracking and any(
-        cavity_id not in cursors or cursors[cavity_id].initialized_at > start
-        for cavity_id in cavity_ids
-    ):
-        # O acumulado diário não permite reconstruir um intervalo horário.
-        latest_start = max(
-            (cursor.initialized_at for cursor in cursors.values()), default=None
-        ) if len(cursors) == len(cavity_ids) else None
+    start, end = period["start"], min(period["end"], timezone.now())
+    try:
+        by_cavity = production_by_cavity(cavity_ids, start, end)
+    except ProductionHistoryUnavailable as exc:
         return {
             "machines": machines,
             "total_production": None,
@@ -122,43 +108,14 @@ def build_overview(state, period):
             "models_count": 0,
             "partial_tracking": False,
             "period_unavailable": True,
-            "tracking_available_from": timezone.localtime(latest_start).strftime("%d/%m/%Y %H:%M") if latest_start else None,
+            "history_error": str(exc),
             "period": period,
         }
 
-    if requires_full_tracking:
-        rows = []
-    else:
-        rows = ProductionShiftAccumulated.objects.filter(
-            cavity_config_id__in=cavity_ids,
-            date__range=(start.date(), end.date()),
-        ).select_related("shift")
-        if period["key"] in {"turno_atual", "turno_anterior"}:
-            shift_info = get_active_shift(start + timedelta(seconds=1))
-            if shift_info.get("shift_obj"):
-                rows = rows.filter(shift=shift_info["shift_obj"])
-            else:
-                rows = rows.none()
-        rows = list(rows)
-
     current = period["key"] == "turno_atual"
-    legacy_by_cavity = defaultdict(int)
-    for row in rows:
-        legacy_by_cavity[row.cavity_config_id] += row.quantity_accumulated
-
-    # O cursor indica se o período inteiro foi acompanhado. Antes dele, não
-    # atribuímos o residual de um turno parcial à matriz vista posteriormente.
-    tracked = ProductionModelIncrement.objects.filter(cavity_config_id__in=cavity_ids)
-    if period["key"] in {"turno_atual", "turno_anterior"}:
-        tracked = tracked.filter(shift_started_at=start)
-    elif exact_custom:
-        tracked = tracked.filter(observed_at__gte=start, observed_at__lt=end)
-    else:
-        # Os atalhos por dia continuam usando os acumulados diários anteriores.
-        day_start = timezone.make_aware(datetime.combine(start.date(), time.min))
-        day_end = timezone.make_aware(datetime.combine(end.date(), time.max))
-        tracked = tracked.filter(observed_at__range=(day_start, day_end))
-        start = day_start
+    tracked = ProductionModelIncrement.objects.filter(
+        cavity_config_id__in=cavity_ids, observed_at__gte=start, observed_at__lt=end
+    )
     tracked_by_cavity = defaultdict(list)
     for increment in tracked.order_by().values(
         "cavity_config_id", "model_key", "model_name"
@@ -170,31 +127,25 @@ def build_overview(state, period):
     quantities = {}
     keys_by_cavity = defaultdict(set)
     partial_tracking = False
+    model_discrepancy = False
     for cavity_id in cavity_ids:
-        cursor = cursors.get(cavity_id)
         increments = tracked_by_cavity[cavity_id]
         tracked_total = sum(item["quantity"] for item in increments)
-        legacy_total = legacy_by_cavity[cavity_id]
-        fully_tracked = bool(cursor and cursor.initialized_at <= start)
-        if fully_tracked or increments:
-            quantity = tracked_total if fully_tracked else max(legacy_total, tracked_total)
+        quantity = by_cavity[cavity_id]
+        if tracked_total <= quantity:
             for item in increments:
                 model_totals[item["model_key"]] += item["quantity"]
                 model_names[item["model_key"]] = item["model_name"]
                 keys_by_cavity[cavity_id].add(item["model_key"])
-            if not fully_tracked:
-                partial_tracking = True
-                residual = max(0, quantity - tracked_total)
-                if residual:
-                    model_totals["unknown"] += residual
-                    keys_by_cavity[cavity_id].add("unknown")
+            residual = quantity - tracked_total
         else:
-            quantity = legacy_total
-            if quantity:
-                model_totals["unknown"] += quantity
-                keys_by_cavity[cavity_id].add("unknown")
-            if current:
-                partial_tracking = True
+            # Leituras locais e histórico SCADA divergiram; não atribuir por modelo.
+            model_discrepancy = True
+            residual = quantity
+        if residual:
+            partial_tracking = True
+            model_totals["unknown"] += residual
+            keys_by_cavity[cavity_id].add("unknown")
         quantities[cavity_id] = quantity
 
     configured_cavities = 0
@@ -207,15 +158,6 @@ def build_overview(state, period):
                 continue
             configured_cavities += 1
             quantity = quantities[cavity_id]
-            fully_tracked = bool(
-                cursors.get(cavity_id) and cursors[cavity_id].initialized_at <= start
-            )
-            if current and not fully_tracked and cavity_id not in legacy_by_cavity and cavity_id not in tracked_by_cavity:
-                quantity = cavity.get("producao_turno") or 0
-                quantities[cavity_id] = quantity
-            if current and not fully_tracked and cavity_id not in legacy_by_cavity and cavity_id not in tracked_by_cavity and quantity:
-                model_totals["unknown"] += quantity
-                keys_by_cavity[cavity_id].add("unknown")
             cavity["overview_quantity"] = quantity
             keys = keys_by_cavity.get(cavity_id, set())
             # No turno atual o card mostra a matriz instalada agora. A
@@ -245,5 +187,6 @@ def build_overview(state, period):
         "models": models,
         "models_count": len(models),
         "partial_tracking": partial_tracking,
+        "model_discrepancy": model_discrepancy,
         "period": period,
     }

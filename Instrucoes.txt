@@ -5250,3 +5250,11 @@ CONSISTÊNCIA DO TURNO ANTERIOR E FILTRO HORÁRIO (09/12/2026)
 - O atalho agora exige rastreamento completo desde o início do turno e soma os incrementos associados àquela ocorrência; sem cobertura, mostra quantidade indisponível, como o filtro personalizado equivalente.
 - O turno atual mantém o acumulado em curso quando o rastreamento começou durante ele, com o aviso de classificação parcial por modelo.
 - Validação: 12 testes unitários sem banco, `manage.py check` e carregamento do template passaram. Nenhuma migração, teste no banco ou implantação no servidor.
+
+HISTÓRICO DE PRODUÇÃO PELO SCADA (09/12/2026)
+--------------------------------------------------------------------------------
+- Todos os filtros do painel passaram a apurar o mesmo intervalo [início, fim) pelos contadores históricos dos XIDs de produção em `scada.pointvalues`, sem somar dias inteiros em filtros horários.
+- O cálculo usa a última leitura antes do início, soma cada avanço e considera a leitura posterior a cada queda do contador como produção após reset. Valores nulos, fracionários, XIDs ou referência ausentes e falha SCADA deixam o total indisponível em vez de exibir zero ou acumulado incompatível.
+- A série é consultada somente por SELECT com índice `(dataPointId, ts)`, limite de 500 mil leituras por consulta e cache curto. Nenhuma migração ou escrita no SCADA.
+- O total por cavidade/prensa vem do SCADA; os incrementos locais atribuem modelo quando disponíveis. A diferença permanece em “Modelo não informado”, sem reclassificar produção antiga. Divergência em que o rastreio supera o SCADA é sinalizada e fica sem modelo.
+- Validação: 21 testes unitários sem banco, `manage.py check` e template passaram. O SCADA só é acessível pelo projeto no servidor; a conferência com série real deverá ocorrer após a implantação.
