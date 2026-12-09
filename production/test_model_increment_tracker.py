@@ -82,11 +82,16 @@ class ModelIncrementTrackerTests(SimpleTestCase):
 
 
 class ModelOverviewTests(SimpleTestCase):
-    def _overview(self, initialized_before_period):
+    def _overview(self, initialized_before_period, period_key="turno_atual"):
         start = timezone.now() - timedelta(hours=1)
-        period = {"key": "turno_atual", "start": start, "end": timezone.now()}
+        period = {"key": period_key, "start": start, "end": timezone.now()}
         cavity = {"id": 7, "matriz_nome": "PNEU NOVO", "producao_turno": 10}
-        state = {"machines": [{"nome": "PRENSA 01", "cavidades": [cavity]}]}
+        state = {"machines": [
+            {"nome": "PRENSA 01", "state": "PARADA", "cavidades": [cavity]},
+            {"nome": "PRENSA 02", "state": "PRODUZINDO", "cavidades": [
+                {"id": 8, "matriz_nome": "PNEU SEM PRODUÇÃO", "producao_turno": 0}
+            ]},
+        ]}
         rows = [SimpleNamespace(cavity_config_id=7, quantity_accumulated=10)]
         increments = [
             {"cavity_config_id": 7, "quantity": 4, "model_key": "catalog:1", "model_name": "PNEU ANTIGO"},
@@ -130,6 +135,12 @@ class ModelOverviewTests(SimpleTestCase):
             result["machines"][0]["cavidades"][0]["overview_model_name"],
             "PNEU NOVO",
         )
+
+    def test_press_count_uses_period_quantities_not_current_state(self):
+        result = self._overview(False, period_key="custom")
+        self.assertEqual(result["presses_with_production"], 1)
+        self.assertEqual(result["machines"][0]["state"], "PARADA")
+        self.assertEqual(result["machines"][1]["state"], "PRODUZINDO")
 
 
 class ModelMigrationRoutingTests(SimpleTestCase):

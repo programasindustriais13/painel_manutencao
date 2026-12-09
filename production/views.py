@@ -88,7 +88,6 @@ def press_overview(request):
         "active_shift": state["active_shift"],
         "last_updated_str": timezone.localtime().strftime("%d/%m/%Y %H:%M:%S"),
         "scada_offline": state["scada_offline"],
-        "producing_presses": sum(m["state"] == "PRODUZINDO" for m in context["machines"]),
     })
     return render(request, "production/press_overview.html", context)
 

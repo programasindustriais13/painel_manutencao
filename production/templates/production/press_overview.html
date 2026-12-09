@@ -119,7 +119,7 @@
 
     <section class="kpis" aria-label="Totais da produção">
         <div class="kpi"><div class="kpi-label">Pneus produzidos</div><div class="kpi-value">{{ total_production }}</div><div class="kpi-detail">{{ period.label|lower }}</div></div>
-        <div class="kpi"><div class="kpi-label">Prensas produzindo</div><div class="kpi-value">{{ producing_presses }}</div><div class="kpi-detail">Estado atual</div></div>
+        <div class="kpi"><div class="kpi-label">Prensas com produção</div><div class="kpi-value">{{ presses_with_production }}</div><div class="kpi-detail">{{ period.label|lower }}</div></div>
         <div class="kpi"><div class="kpi-label">Total de prensas</div><div class="kpi-value">{{ total_presses }}</div><div class="kpi-detail">Visão das 12 prensas BOM</div></div>
         <div class="kpi"><div class="kpi-label">Total de cavidades</div><div class="kpi-value">{{ total_cavities }}</div><div class="kpi-detail">{{ configured_cavities }} configuradas</div></div>
     </section>
@@ -150,7 +150,7 @@
         </article>
         {% endfor %}
     </section>
-    <p class="footnote">Os estados das prensas e a matriz exibida nos cards do turno atual são atuais. A produção registrada após a ativação deste rastreamento é separada por matriz a cada leitura do contador. Quantidades anteriores ao rastreamento ou produzidas entre duas leituras com troca de matriz ficam em “Modelo não informado”. Períodos antigos ainda usam os acumulados históricos.</p>
+    <p class="footnote">Períodos antigos ainda usam os acumulados históricos.</p>
 </main>
 <dialog id="models-dialog" aria-labelledby="models-title">
     <div class="dialog-head"><h2 id="models-title">Produção por modelo</h2><button type="button" onclick="this.closest('dialog').close()" aria-label="Fechar">×</button></div>

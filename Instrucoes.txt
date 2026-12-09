@@ -5224,3 +5224,14 @@ MATRIZ ATUAL NOS CARDS DO PAINEL (08/12/2026)
 - A nova cópia local do SQLite, ainda sem a migração 0034, confirmou as instalações das cavidades 3 e 4 da PRENSA BOM 02: PNEU WINGS 100/90-18 e PNEU HOPPER 80/100-18. A migração 0034 foi aplicada a essa cópia após a análise; as duas tabelas foram confirmadas.
 - “Indeterminado” é o estado operacional da cavidade quando falta leitura válida do ponto SCADA de motivo de parada; não indica modelo ou matriz desconhecida.
 - Validação: sete testes unitários sem banco e `manage.py check` passaram. A conferência visual e dos dados em operação permanece manual.
+
+AJUSTE DE TEXTO NO PAINEL (09/12/2026)
+--------------------------------------------------------------------------------
+- Removido do rodapé do painel o texto explicativo solicitado sobre estados atuais, rastreamento por matriz e quantidades sem modelo. A observação sobre períodos antigos permanece.
+- Alteração apenas de template; conferência do diff sem testes de banco.
+
+PRENSAS COM PRODUÇÃO NO PERÍODO (09/12/2026)
+--------------------------------------------------------------------------------
+- O KPI do painel passou de “Prensas produzindo / Estado atual” para “Prensas com produção”, contando as prensas cujo total exibido no filtro é maior que zero.
+- Os estados nos cards das prensas continuam sendo os estados atuais; o KPI usa o mesmo período e os mesmos totais de pneus do painel, inclusive a granularidade diária já indicada nos filtros personalizados.
+- Validação: oito testes unitários sem banco, incluindo prensa parada com produção e prensa produzindo sem produção no período; `manage.py check` sem erros. Sem testes no banco.

@@ -210,6 +210,7 @@ def build_overview(state, period):
     return {
         "machines": machines,
         "total_production": total,
+        "presses_with_production": sum(machine["overview_total"] > 0 for machine in machines),
         "total_presses": len(machines),
         "configured_cavities": configured_cavities,
         "total_cavities": sum(len(m["cavidades"]) for m in machines),
