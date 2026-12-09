@@ -153,6 +153,16 @@ class ModelOverviewTests(SimpleTestCase):
         self.assertIsNone(result["presses_with_production"])
         self.assertEqual(result["models"], [])
 
+    def test_previous_turn_older_than_tracking_is_also_unavailable(self):
+        result = self._overview(False, period_key="turno_anterior")
+        self.assertTrue(result["period_unavailable"])
+        self.assertIsNone(result["total_production"])
+
+    def test_previous_turn_with_complete_tracking_uses_increments(self):
+        result = self._overview(True, period_key="turno_anterior")
+        self.assertEqual(result["total_production"], 7)
+        self.assertEqual(result["presses_with_production"], 1)
+
     def test_custom_filter_keeps_hour_precision(self):
         now = timezone.localtime()
         start = (now - timedelta(days=2)).strftime("%Y-%m-%dT18:00")

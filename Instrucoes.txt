@@ -5243,3 +5243,10 @@ FILTRO HORÁRIO DE PRODUÇÃO (09/12/2026)
 - Filtros personalizados agora somam apenas incrementos dentro de início/fim informados. Quando o intervalo começa antes do rastreamento completo das cavidades, os totais ficam indisponíveis com aviso, em vez de mostrar uma soma incorreta.
 - Atalhos por dia conservam os acumulados históricos e o aviso de granularidade diária. Sem alteração de banco ou SCADA.
 - Validação: dez testes unitários sem banco, `manage.py check` e carregamento do template passaram; validação visual e de dados reais fica manual.
+
+CONSISTÊNCIA DO TURNO ANTERIOR E FILTRO HORÁRIO (09/12/2026)
+--------------------------------------------------------------------------------
+- O atalho “Turno anterior” ainda exibia o acumulado legado quando faltavam leituras. Na cópia do servidor, os 2.283 pneus de 08/12 18h–09/12 06h eram 1.841 da data 08/12 mais 442 da data 09/12 no Turno B, sem comprovação de que ambos pertenciam à mesma ocorrência do turno.
+- O atalho agora exige rastreamento completo desde o início do turno e soma os incrementos associados àquela ocorrência; sem cobertura, mostra quantidade indisponível, como o filtro personalizado equivalente.
+- O turno atual mantém o acumulado em curso quando o rastreamento começou durante ele, com o aviso de classificação parcial por modelo.
+- Validação: 12 testes unitários sem banco, `manage.py check` e carregamento do template passaram. Nenhuma migração, teste no banco ou implantação no servidor.

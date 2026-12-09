@@ -102,7 +102,8 @@ def build_overview(state, period):
         )
     }
     exact_custom = period["key"] == "custom"
-    if exact_custom and any(
+    requires_full_tracking = exact_custom or period["key"] == "turno_anterior"
+    if requires_full_tracking and any(
         cavity_id not in cursors or cursors[cavity_id].initialized_at > start
         for cavity_id in cavity_ids
     ):
@@ -125,7 +126,7 @@ def build_overview(state, period):
             "period": period,
         }
 
-    if exact_custom:
+    if requires_full_tracking:
         rows = []
     else:
         rows = ProductionShiftAccumulated.objects.filter(
