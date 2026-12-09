@@ -53,6 +53,8 @@ class ScadaRouter:
         "productionbladderusage",
         "productionbladdersetupmismatchevent",
         "whatsappalertrecipient",
+        "productionshiftwhatsappconfig",
+        "productionshiftwhatsappdelivery",
         "caldeiraanalysissettings",
         "bandapointconfig",
         "bandasettings",

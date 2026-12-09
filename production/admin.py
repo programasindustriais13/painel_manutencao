@@ -1,5 +1,6 @@
 from django import forms
 from django.contrib import admin
+from django.db import OperationalError, ProgrammingError
 from .models import (
     ProductionShift,
     ProductionMachineConfig,
@@ -211,7 +212,14 @@ class ProductionShiftWhatsAppConfigAdmin(admin.ModelAdmin):
     filter_horizontal = ("recipients", "groups")
 
     def has_add_permission(self, request):
-        return super().has_add_permission(request) and not ProductionShiftWhatsAppConfig.objects.exists()
+        if not super().has_add_permission(request):
+            return False
+        try:
+            return not ProductionShiftWhatsAppConfig.objects.exists()
+        except (OperationalError, ProgrammingError):
+            # O índice do admin consulta esta permissão antes de abrir qualquer
+            # modelo. Durante o deploy, a migração pode ainda estar pendente.
+            return False
 
     def destinos(self, obj):
         return obj.recipients.count() + obj.groups.count()
