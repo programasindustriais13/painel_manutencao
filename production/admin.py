@@ -7,6 +7,8 @@ from .models import (
     ProductionGlobalParameter,
     ProductionGlobalAlarm,
     WhatsAppAlertRecipient,
+    ProductionShiftWhatsAppConfig,
+    ProductionShiftWhatsAppDelivery,
     BandaAlertRoute,
     BandaOccurrenceDelivery,
     ProductionCavityState,
@@ -177,6 +179,55 @@ class WhatsAppAlertRecipientAdmin(admin.ModelAdmin):
     def telefone_normalizado_display(self, obj):
         return obj.telefone_normalizado
     telefone_normalizado_display.short_description = "WhatsApp Formatado"
+
+
+class ProductionShiftWhatsAppConfigForm(forms.ModelForm):
+    class Meta:
+        model = ProductionShiftWhatsAppConfig
+        fields = "__all__"
+
+    def clean(self):
+        values = super().clean()
+        if values.get("enabled"):
+            if not values.get("recipients") and not values.get("groups"):
+                raise forms.ValidationError("Selecione ao menos um número ou grupo para habilitar o envio.")
+            if any(not item.ativo or not item.telefone_normalizado.isdigit()
+                   or not item.telefone_normalizado.startswith("55")
+                   or len(item.telefone_normalizado) not in (12, 13)
+                   for item in values.get("recipients") or []):
+                raise forms.ValidationError("Selecione apenas números ativos com DDI 55 e DDD válidos.")
+            if any(not item.is_active or not item.jid.endswith("@g.us")
+                   for item in values.get("groups") or []):
+                raise forms.ValidationError("Selecione apenas grupos ativos com JID válido.")
+        if values.get("delay_minutes", 5) > 60:
+            raise forms.ValidationError("Configure um atraso de até 60 minutos após o turno.")
+        return values
+
+
+@admin.register(ProductionShiftWhatsAppConfig)
+class ProductionShiftWhatsAppConfigAdmin(admin.ModelAdmin):
+    form = ProductionShiftWhatsAppConfigForm
+    list_display = ("enabled", "delay_minutes", "destinos")
+    filter_horizontal = ("recipients", "groups")
+
+    def has_add_permission(self, request):
+        return super().has_add_permission(request) and not ProductionShiftWhatsAppConfig.objects.exists()
+
+    def destinos(self, obj):
+        return obj.recipients.count() + obj.groups.count()
+
+    destinos.short_description = "Destinatários cadastrados"
+
+
+@admin.register(ProductionShiftWhatsAppDelivery)
+class ProductionShiftWhatsAppDeliveryAdmin(admin.ModelAdmin):
+    list_display = ("shift_start", "shift_end", "destination", "status", "attempts", "updated_at")
+    list_filter = ("status", "shift_start")
+    search_fields = ("destination", "whatsapp_message_id")
+    readonly_fields = tuple(field.name for field in ProductionShiftWhatsAppDelivery._meta.fields)
+
+    def has_add_permission(self, request):
+        return False
 
 
 class BandaAlertRouteAdminForm(forms.ModelForm):

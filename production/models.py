@@ -314,6 +314,64 @@ class WhatsAppAlertRecipient(models.Model):
             nums = f"55{nums}"
         return nums
 
+
+class ProductionShiftWhatsAppConfig(models.Model):
+    """Destinatários do resumo de produção enviado após cada turno."""
+
+    enabled = models.BooleanField(default=False, verbose_name="Envio automático habilitado")
+    delay_minutes = models.PositiveSmallIntegerField(
+        default=5, validators=[MinValueValidator(1)],
+        verbose_name="Minutos após o fim do turno",
+        help_text="A tarefa agendada verifica o fim do turno a cada minuto."
+    )
+    recipients = models.ManyToManyField(
+        WhatsAppAlertRecipient, blank=True, verbose_name="Números de WhatsApp"
+    )
+    groups = models.ManyToManyField(
+        WhatsAppGroup, blank=True, verbose_name="Grupos de WhatsApp"
+    )
+
+    class Meta:
+        verbose_name = "Relatório de produção por WhatsApp"
+        verbose_name_plural = "Relatório de produção por WhatsApp"
+
+    def __str__(self):
+        return "Relatório por turno"
+
+
+class ProductionShiftWhatsAppDelivery(models.Model):
+    """Uma tentativa identificável por turno e destino; respostas incertas não são repetidas."""
+
+    STATUS_CHOICES = [
+        ("PREPARANDO", "Preparando"), ("REPETIR", "Falha antes do envio; repetir"),
+        ("EM_FILA", "Na fila"), ("AGUARDANDO", "Aguardando confirmação"),
+        ("ENVIADO", "Aceito pelo WhatsApp"), ("ENTREGUE", "Entregue"),
+        ("LIDO", "Lido"), ("INCERTO", "Resultado incerto"),
+        ("FALHA", "Falha definitiva"),
+    ]
+    shift_start = models.DateTimeField()
+    shift_end = models.DateTimeField()
+    destination = models.CharField(max_length=100)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="PREPARANDO")
+    attempts = models.PositiveSmallIntegerField(default=0)
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
+    message = models.TextField()
+    detail = models.TextField(blank=True)
+    whatsapp_message_id = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Envio do relatório de produção"
+        verbose_name_plural = "Envios do relatório de produção"
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(
+            fields=["shift_start", "destination"], name="uniq_prod_shift_whatsapp_destination"
+        )]
+
+    def __str__(self):
+        return f"{self.shift_start:%d/%m/%Y %H:%M} → {self.destination}: {self.get_status_display()}"
+
     def clean(self):
         from django.core.exceptions import ValidationError
         super().clean()

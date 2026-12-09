@@ -51,6 +51,7 @@ test('contrato legado e acompanhamento Bladder compartilham a fila sem duplicar'
     const send = body => fetch(`${base}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const health = await (await fetch(`${base}/status`)).json();
     assert.equal(health.tracking_version, 2);
+    assert.equal(health.production_shift_tracking, true);
     assert.equal(health.connected, true);
 
     // Contrato dos módulos existentes continua retornando 202.
@@ -82,6 +83,26 @@ test('sem confirmação real o serviço HTTP não informa sucesso', async t => {
     await delay(80);
     const record = await (await fetch(`${base}/messages/${id}`)).json();
     assert.equal(record.status, 'submitted');
+});
+
+test('relatório de turno usa identificador rastreável e não duplica destinatário', async t => {
+    const { base, logs } = await startService(t);
+    const payload = {
+        numero: '123456@g.us', mensagem: 'PRODUCAO TURNO TESTE',
+        origem: 'producao_turno', message_id: 'producao-turno-123',
+    };
+    const send = body => fetch(`${base}/send`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    });
+    assert.equal((await send(payload)).status, 202);
+    assert.equal((await send(payload)).status, 200);
+    await delay(80);
+    const record = await (await fetch(`${base}/messages/producao-turno-123`)).json();
+    assert.equal(record.status, 'server_ack');
+    assert.equal((logs().match(/\[MOCK SEND\].*PRODUCAO TURNO TESTE/g) || []).length, 1);
+    assert.equal((await send({...payload, message_id: 'producao-turno-invalido'})).status, 400);
+    assert.equal((await send({...payload, message_id: undefined})).status, 400);
 });
 
 test('consulta de disponibilidade libera proteção após o intervalo sem exigir novo envio', async t => {

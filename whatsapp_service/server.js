@@ -222,10 +222,13 @@ app.post('/send', (req, res) => {
 
     const isBladder = req.body.origem === 'bladder';
     const isBanda = req.body.origem === 'banda_rodagem_2';
-    const messageId = isBladder || isBanda ? req.body.message_id : null;
-    if (isBladder || isBanda) {
+    const isProductionShift = req.body.origem === 'producao_turno';
+    const messageId = isBladder || isBanda || isProductionShift ? req.body.message_id : null;
+    if (isBladder || isBanda || isProductionShift) {
+        const idPattern = isBladder ? /^bladder-[0-9a-f-]{36}$/ :
+            isBanda ? /^banda-[0-9a-f-]{36}$/ : /^producao-turno-\d+$/;
         if (typeof numero !== 'string' || typeof mensagem !== 'string' ||
-            typeof messageId !== 'string' || !(isBladder ? /^bladder-[0-9a-f-]{36}$/ : /^banda-[0-9a-f-]{36}$/).test(messageId)) {
+            typeof messageId !== 'string' || !idPattern.test(messageId)) {
             return res.status(400).json({ error: 'Identificador ou dados inválidos.' });
         }
         const existing = bladderTracking.lookup(messageId);
@@ -263,7 +266,7 @@ app.post('/send', (req, res) => {
     // Adiciona na fila e inicia processamento
     if (messageQueue.length >= 2000) return res.status(503).json({ error: 'Fila temporariamente cheia.' });
     if (messageId) {
-        const reservation = bladderTracking.reserve(messageId, { skipBladderInterval: isBanda });
+        const reservation = bladderTracking.reserve(messageId, { skipBladderInterval: isBanda || isProductionShift });
         if (reservation.error) return res.status(reservation.code).json({ error: reservation.error });
     }
     messageQueue.push({ jid, mensagem, message_id: messageId, enqueued_at: Date.now() });
@@ -281,7 +284,7 @@ app.post('/send', (req, res) => {
 // Rota de status para checar a conexão
 app.get('/status', (req, res) => {
     resetCircuitIfExpired();
-    res.json({ connected: isConnected, circuitTripped, tracking_version: 2 });
+    res.json({ connected: isConnected, circuitTripped, tracking_version: 2, production_shift_tracking: true });
 });
 
 app.get('/messages/:messageId', (req, res) => {
