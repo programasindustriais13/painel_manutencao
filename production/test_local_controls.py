@@ -19,7 +19,7 @@ from .services import ProductionLocalControlService, ProductionStateService, get
 class LocalProductionControlsTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        leader_group = Group.objects.create(name="Liderança de Produção")
+        leader_group, _ = Group.objects.get_or_create(name="Liderança de Produção")
         cls.leader = User.objects.create_user("leader_local", password="x")
         cls.leader.groups.add(leader_group)
         cls.operator = User.objects.create_user("operator_local", password="x")
@@ -100,3 +100,20 @@ class LocalProductionControlsTests(TestCase):
             "matrix_catalog_id": self.matrix_a.id, "motivo": "Sem autorização",
         })
         self.assertEqual(response.status_code, 403)
+
+    def test_dashboard_matrix_search_posts_catalog_choice(self):
+        self.matrix_a.medida_str = "90/90-18"
+        self.matrix_a.save(update_fields=["medida_str"])
+        self.client.force_login(self.leader)
+        response = self.client.get(reverse("production:dashboard"))
+        self.assertContains(response, "production/matrix-search.js")
+        self.assertContains(response, 'data-matrix-search="Nome, medida ou código"')
+        self.assertRegex(response.content.decode(), r'data-search="LOCAL-A\s+90/90-18\s*"')
+
+        response = self.client.post(reverse("production:matrix_correct", args=[self.cavity.id]), {
+            "matrix_catalog_id": self.matrix_a.id,
+            "motivo": "Modelo conferido na prensa",
+        })
+        self.assertEqual(response.status_code, 302)
+        installation = ProductionCavityMatrixInstallation.objects.get(cavity_config=self.cavity)
+        self.assertEqual(installation.matrix_catalog_id, self.matrix_a.id)

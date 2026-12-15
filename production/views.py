@@ -73,7 +73,7 @@ def production_dashboard(request):
     state["can_edit_matrix"] = can_edit_matrix(request.user)
     state["can_edit_target"] = can_edit_shift_target(request.user)
     state["can_edit_production"] = state["can_edit_matrix"] or state["can_edit_target"]
-    state["matrix_catalog_options"] = ProductionMatrixCatalog.objects.filter(ativo=True).order_by(
+    state["matrix_catalog_options"] = ProductionMatrixCatalog.objects.filter(ativo=True).select_related("medida_size").order_by(
         "nome_exibicao", "codigo"
     )
     return render(request, "production/dashboard.html", state)

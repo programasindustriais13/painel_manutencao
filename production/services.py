@@ -576,6 +576,9 @@ class ScadaReaderService:
 scada_reader = ScadaReaderService()
 
 
+MISSING_BLADDER_LOT_REASON = "Sem número de lote de bladder"
+LEGACY_MISSING_BLADDER_LOT_REASON = "Motivo não mapeado — código 12"
+
 CAVITY_REASON_MAP: Dict[int, str] = {
     0: "Normal",
     1: "Troca de Matriz",
@@ -589,6 +592,7 @@ CAVITY_REASON_MAP: Dict[int, str] = {
     9: "Mecânico",
     10: "Elétrica",
     11: "Outros",
+    12: MISSING_BLADDER_LOT_REASON,
 }
 
 PRESS_REASON_MAP: Dict[int, str] = {
@@ -597,7 +601,14 @@ PRESS_REASON_MAP: Dict[int, str] = {
     9: "Mecânico",
     10: "Elétrica",
     11: "Outros",
+    12: MISSING_BLADDER_LOT_REASON,
 }
+
+
+def normalize_saved_downtime_reason(reason):
+    if reason == LEGACY_MISSING_BLADDER_LOT_REASON:
+        return MISSING_BLADDER_LOT_REASON
+    return reason
 
 
 class ProductionStateService:
@@ -616,7 +627,7 @@ class ProductionStateService:
         """
         Retorna (status_code, status_label, badge_class, motivo_exibido) para a cavidade.
         - valor numérico 0: cavidade Normal (badge Normal, motivo_exibido = "")
-        - valores numéricos de 1 a 11: cavidade Parada (badge Parada, motivo correspondente)
+        - códigos mapeados diferentes de 0: cavidade Parada (badge Parada, motivo correspondente)
         - código numérico não mapeado != 0: "Motivo não mapeado — código X" (badge Parada)
         - valor nulo, indisponível, falha de leitura ou inválido: "Status da cavidade indisponível" (badge Indeterminado)
         """
@@ -655,7 +666,7 @@ class ProductionStateService:
         """
         Prensa:
         - se estiver Produzindo, não destacar motivo geral residual;
-        - se estiver Parada e o motivo geral estiver entre 6, 9, 10 e 11, mostrar o texto correspondente;
+        - se estiver Parada e o motivo geral for mapeado, mostrar o texto correspondente;
         - se estiver Parada e o motivo for 0, vazio ou nulo, mostrar: "Motivo da prensa não informado";
         - código desconhecido: "Motivo não mapeado — código X".
         """
@@ -2259,7 +2270,7 @@ class ProductionStateService:
                 return CAVITY_REASON_MAP[code]
             return f"Motivo desconhecido (código {code})"
         except (ValueError, TypeError):
-            return raw_str
+            return normalize_saved_downtime_reason(raw_str)
 
     @classmethod
     def format_cavity_downtime_reason(cls, raw_val: Any) -> str:
@@ -2276,7 +2287,7 @@ class ProductionStateService:
                 return CAVITY_REASON_MAP[code]
             return f"Motivo desconhecido (código {code})"
         except (ValueError, TypeError):
-            return raw_str
+            return normalize_saved_downtime_reason(raw_str)
 
     @classmethod
     def get_machine_detail(
@@ -3103,7 +3114,7 @@ class ProductionStateService:
                 "inicio_str": e.inicio.strftime("%d/%m/%Y %H:%M"),
                 "fim_str": e.fim.strftime("%d/%m/%Y %H:%M") if e.fim else "Em andamento",
                 "duracao_str": cls.format_elapsed_seconds(e.duracao_segundos) if e.fim else cls.format_elapsed_seconds(max(0, int((timezone.now() - e.inicio).total_seconds()))),
-                "motivo_parada": e.motivo_parada,
+                "motivo_parada": normalize_saved_downtime_reason(e.motivo_parada),
                 "is_open": e.fim is None,
             }
             for e in historico_eventos_qs

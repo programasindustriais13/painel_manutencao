@@ -1,4 +1,5 @@
 {% extends "production/base_production.html" %}
+{% load static %}
 
 {% block title %}Produção — Prensas BOM{% endblock %}
 
@@ -106,10 +107,10 @@
                                 <form method="post" action="{% url 'production:matrix_correct' cavity_id=cav.id %}">
                                     {% csrf_token %}
                                     <label for="matrix-{{ cav.id }}">Nova matriz</label>
-                                    <select id="matrix-{{ cav.id }}" name="matrix_catalog_id" class="form-select form-select-sm mb-2" required>
+                                    <select id="matrix-{{ cav.id }}" name="matrix_catalog_id" class="form-select form-select-sm mb-2" data-matrix-search="Nome, medida ou código" required>
                                         <option value="">Selecione no catálogo</option>
                                         {% for matrix in matrix_catalog_options %}
-                                        <option value="{{ matrix.id }}" {% if matrix.id == cav.matriz_id %}selected{% endif %}>{{ matrix.nome_exibicao|default:matrix.nome_scada|default:matrix.codigo }}</option>
+                                        <option value="{{ matrix.id }}" data-search="{{ matrix.codigo }} {{ matrix.codigo_scada|default_if_none:'' }} {{ matrix.nome_scada|default_if_none:'' }} {{ matrix.produto|default_if_none:'' }} {{ matrix.medida_str|default_if_none:'' }} {{ matrix.medida_size.medida|default:'' }}" {% if matrix.id == cav.matriz_id %}selected{% endif %}>{{ matrix.nome_exibicao|default:matrix.nome_scada|default:matrix.codigo }}</option>
                                         {% endfor %}
                                     </select>
                                     <label for="matrix-reason-{{ cav.id }}">Motivo da correção</label>
@@ -146,4 +147,9 @@
         {% endfor %}
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script src="{% static 'production/matrix-search.js' %}" defer></script>
 {% endblock %}

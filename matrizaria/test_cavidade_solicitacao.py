@@ -72,6 +72,24 @@ class CavidadeSolicitacaoTests(TestCase):
         self.assertFalse(form.is_valid())
         self.assertIn("cavidade", form.errors)
 
+    def test_busca_da_matriz_fisica_preserva_o_exemplar_selecionado(self):
+        self.model_one.medida_str = "90/90-18"
+        self.model_one.save(update_fields=["medida_str"])
+        form = SolicitacaoServicoForm(data={
+            "prensa": str(self.press_one.id),
+            "tipo_servico": str(self.change.id),
+            "cavidade": str(self.cavity_one.id),
+            "matriz_fisica": str(self.physical_one.id),
+            "prioridade": "NORMAL",
+            "descricao_solicitacao": "Troca programada",
+        })
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["matriz_fisica"], self.physical_one)
+        field_html = str(form["matriz_fisica"])
+        self.assertIn("data-matrix-search=", field_html)
+        self.assertIn("Modelo 1 #001 · 90/90-18", field_html)
+        self.assertIn('data-search="CAV-FISICA-1 90/90-18"', field_html)
+
     def test_servico_interno_sem_maquina_continua_valido(self):
         order = MatrizariaService.criar_solicitacao(
             prensa=None, destino="MATRIZARIA", tipo_servico=self.common,

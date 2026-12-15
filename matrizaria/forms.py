@@ -92,6 +92,25 @@ def format_matriz_fisica_label(obj: MatrizFisica) -> str:
     return getattr(obj, "rotulo_completo", str(obj))
 
 
+class MatrizFisicaSearchSelect(forms.Select):
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        option = super().create_option(name, value, label, selected, index, subindex, attrs)
+        matriz = getattr(value, "instance", None)
+        if matriz is not None:
+            modelo = matriz.modelo
+            medida = modelo.medida_size.medida if modelo.medida_size_id else modelo.medida_str
+            if medida and medida.casefold() not in label.casefold():
+                option["label"] = f"{label} · {medida}"
+            option["attrs"]["data-search"] = " ".join(filter(None, (
+                matriz.identificador_estavel,
+                matriz.numero_fisico_confirmado,
+                modelo.nome_scada,
+                modelo.produto,
+                medida,
+            )))
+        return option
+
+
 class CavidadeSelect(forms.Select):
     def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
         option = super().create_option(name, value, label, selected, index, subindex, attrs)
@@ -142,7 +161,10 @@ class SolicitacaoServicoForm(forms.ModelForm):
         widgets = {
             "tipo_servico": TipoServicoSelect(attrs={"class": "form-select"}),
             "cavidade": CavidadeSelect(attrs={"class": "form-select"}),
-            "matriz_fisica": forms.Select(attrs={"class": "form-select"}),
+            "matriz_fisica": MatrizFisicaSearchSelect(attrs={
+                "class": "form-select",
+                "data-matrix-search": "Nome, medida, número ou identificador",
+            }),
             "prioridade": forms.Select(attrs={"class": "form-select"}),
             "descricao_solicitacao": forms.Textarea(
                 attrs={
@@ -164,7 +186,11 @@ class SolicitacaoServicoForm(forms.ModelForm):
         if self.instance and self.instance.pk and self.instance.destino == "MATRIZARIA":
             self.initial["prensa"] = OPCAO_MATRIZARIA_VALOR
         self.fields["tipo_servico"].queryset = TipoServicoMatrizaria.objects.filter(ativo=True).order_by("ordem_exibicao", "nome")
-        self.fields["matriz_fisica"].queryset = MatrizFisica.objects.filter(ativo=True).select_related("modelo").order_by("modelo__nome_exibicao", "numero_sequencial")
+        self.fields["matriz_fisica"].queryset = (
+            MatrizFisica.objects.filter(ativo=True)
+            .select_related("modelo__medida_size")
+            .order_by("modelo__nome_exibicao", "numero_sequencial")
+        )
         self.fields["matriz_fisica"].label_from_instance = lambda obj: format_matriz_fisica_label(obj)
         self.fields["matriz_fisica"].required = False
         self.fields["matriz_fisica"].empty_label = "--- Matriz física não definida no momento ---"

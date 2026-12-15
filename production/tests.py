@@ -1359,8 +1359,8 @@ class Spec05CMotivosParadaCavidadesTestCase(TestCase):
         self.assertEqual(badge, "success")
         self.assertEqual(reason, "")
 
-    def test_cavity_codes_1_to_11_translated_correctly(self):
-        """Códigos 1 a 11 da cavidade são traduzidos corretamente."""
+    def test_cavity_codes_1_to_12_translated_correctly(self):
+        """Códigos 1 a 12 da cavidade são traduzidos corretamente."""
         expected_translations = {
             1: "Troca de Matriz",
             2: "Troca de Blader",
@@ -1373,6 +1373,7 @@ class Spec05CMotivosParadaCavidadesTestCase(TestCase):
             9: "Mecânico",
             10: "Elétrica",
             11: "Outros",
+            12: "Sem número de lote de bladder",
         }
         for code_num, expected_text in expected_translations.items():
             scada_values = {
@@ -1455,13 +1456,13 @@ class Spec05CMotivosParadaCavidadesTestCase(TestCase):
         self.assertEqual(c1["motivo_parada"], "Troca de Blader")
         self.assertEqual(c2["motivo_parada"], "Falta de Material")
 
-    def test_press_general_reasons_6_9_10_11(self):
-        """Motivos de prensa 6, 9, 10 e 11."""
+    def test_press_general_reasons(self):
         self.assertEqual(ProductionStateService.format_press_reason(6, "PARADA"), "Falta de Material")
         self.assertEqual(ProductionStateService.format_press_reason(9, "PARADA"), "Mecânico")
         self.assertEqual(ProductionStateService.format_press_reason(10, "PARADA"), "Elétrica")
         self.assertEqual(ProductionStateService.format_press_reason(11, "PARADA"), "Outros")
-        self.assertEqual(ProductionStateService.format_press_reason(12, "PARADA"), "Motivo não mapeado — código 12")
+        self.assertEqual(ProductionStateService.format_press_reason(12, "PARADA"), "Sem número de lote de bladder")
+        self.assertEqual(ProductionStateService.format_press_reason(99, "PARADA"), "Motivo não mapeado — código 99")
 
     def test_stopped_press_with_reason_0_shows_motivo_nao_informado(self):
         """Prensa parada com motivo geral 0, nulo ou vazio exibe 'Motivo da prensa não informado'."""
@@ -3016,6 +3017,15 @@ class ProductionDowntimeHistoryEnhancementTests(TestCase):
 
         # Desconhecido -> Motivo desconhecido (código X)
         self.assertEqual(ProductionStateService.format_general_downtime_reason("99"), "Motivo desconhecido (código 99)")
+
+    def test_historical_missing_bladder_lot_reason(self):
+        for formatter in (
+            ProductionStateService.format_general_downtime_reason,
+            ProductionStateService.format_cavity_downtime_reason,
+        ):
+            for value in ("12", "Motivo não mapeado — código 12"):
+                with self.subTest(formatter=formatter.__name__, value=value):
+                    self.assertEqual(formatter(value), "Sem número de lote de bladder")
 
     def test_cavity_downtime_reasons_historical_overlap(self):
         """Valida a exibição histórica de motivos por cavidade sobrepostos ao evento."""
