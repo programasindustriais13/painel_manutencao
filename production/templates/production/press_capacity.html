@@ -1,0 +1,87 @@
+{% extends "production/base_production.html" %}
+{% load static %}
+
+{% block title %}Capacidade por prensa{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+        <div>
+            <h1 class="h3 mb-1">Capacidade por prensa</h1>
+            <p class="text-muted mb-0">
+                {{ shift.nome }} · {{ shift.shift_start_dt|date:"d/m H:i" }} a {{ shift.shift_end_dt|date:"d/m H:i" }}
+            </p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-outline-secondary" href="{% url 'production:press_overview' %}">Voltar ao painel</a>
+            <a class="btn btn-outline-primary" href="{% url 'production:press_capacity' %}">Atualizar leituras</a>
+            {% if request.user.is_superuser %}
+            <a class="btn btn-primary" href="{% url 'production:press_cycle_config' %}">Configurar etapas</a>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="table-responsive">
+            <table class="table align-middle mb-0">
+                <caption class="px-3">Produção possível com todas as cavidades em uso e a prensa pronta no início. O intervalo é aplicado entre ciclos completos.</caption>
+                <thead class="table-light">
+                    <tr>
+                        <th scope="col">Prensa</th>
+                        <th scope="col" class="text-end">Cavidades</th>
+                        <th scope="col">Tempo de ciclo</th>
+                        <th scope="col">Intervalo entre ciclos</th>
+                        <th scope="col" class="text-end">Pneus em 1 h</th>
+                        <th scope="col" class="text-end">Pneus no turno completo</th>
+                        <th scope="col">Etapas</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in rows %}
+                    <tr>
+                        <th scope="row" class="text-nowrap">{{ row.label }}</th>
+                        <td class="text-end">{{ row.cavities }}</td>
+                        <td class="text-nowrap">
+                            {% if row.status %}<span class="text-muted">{{ row.status }}</span>
+                            {% else %}<strong>{{ row.cycle }}</strong>{% endif %}
+                        </td>
+                        <td class="text-nowrap">{{ row.interval }}</td>
+                        <td class="text-end">{{ row.per_hour|default_if_none:"—" }}</td>
+                        <td class="text-end fw-semibold">{{ row.per_shift|default_if_none:"—" }}</td>
+                        <td>
+                            {% if row.readings %}
+                            <details>
+                                <summary class="text-nowrap">Ver {{ row.readings|length }} etapas</summary>
+                                <ul class="list-unstyled small mb-0 mt-2">
+                                    {% for item in row.readings %}
+                                    <li class="pb-2">
+                                        <strong>{{ item.stage.name }}</strong> · {{ item.duration|default_if_none:"Sem leitura válida" }}
+                                        {% if item.stage.parallel_group %}
+                                        <span class="d-block text-muted">Em paralelo · {{ item.stage.parallel_group }}</span>
+                                        {% endif %}
+                                    </li>
+                                    {% endfor %}
+                                </ul>
+                            </details>
+                            {% else %}—{% endif %}
+                            {% if not row.status %}
+                            <button class="btn btn-sm btn-outline-primary mt-2" type="button"
+                                    data-simulate-press="{{ row.number }}" aria-controls="press-simulator" hidden>
+                                Simular <span class="visually-hidden">{{ row.label }}</span>
+                            </button>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% include "production/includes/press_cycle_simulator.html" %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+{% if simulators %}<script src="{% static 'production/press-cycle-simulator.js' %}" defer></script>{% endif %}
+{% endblock %}

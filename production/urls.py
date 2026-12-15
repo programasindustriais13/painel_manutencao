@@ -1,6 +1,7 @@
 from django.urls import path
 from . import views
 from . import views_banda
+from . import views_press_cycle
 
 app_name = "production"
 
@@ -8,6 +9,8 @@ urlpatterns = [
     path("", views.production_dashboard, name="dashboard"),
     path("painel/", views.press_overview, name="press_overview"),
     path("painel/evolucao/", views.press_shift_trend, name="press_shift_trend"),
+    path("painel/capacidade/", views_press_cycle.capacity, name="press_capacity"),
+    path("painel/capacidade/simular/", views_press_cycle.simulate_capacity, name="simulate_press_capacity"),
     path("cavidades/<int:cavity_id>/corrigir-matriz/", views.correct_cavity_matrix, name="matrix_correct"),
     path("cavidades/<int:cavity_id>/meta-turno/", views.set_cavity_shift_target, name="shift_target_set"),
     path("maquinas/<int:pk>/", views.machine_detail, name="machine_detail"),
@@ -31,6 +34,9 @@ urlpatterns = [
     path("pcp/api/calcular/", views.pcp_api_calculate, name="pcp_api_calculate"),
     # Central de Configuração SCADA e Cadastro Organizado de XIDs
     path("configuracao-scada/", views.xid_config_dashboard, name="xid_config_dashboard"),
+    path("configuracao-scada/ciclo-prensas/", views_press_cycle.configure, name="press_cycle_config"),
+    path("configuracao-scada/ciclo-prensas/<int:press_number>/", views_press_cycle.configure, name="press_cycle_config_press"),
+    path("configuracao-scada/ciclo-prensas/<int:press_number>/etapas/<int:stage_id>/", views_press_cycle.configure, name="press_cycle_edit_stage"),
     path("configuracao-scada/maquinas/<int:pk>/", views.xid_machine_config, name="xid_machine_config"),
     path("configuracao-scada/globais/", views.xid_global_config, name="xid_global_config"),
     path("configuracao-scada/calandra/", views.xid_calandra_config, name="xid_calandra_config"),

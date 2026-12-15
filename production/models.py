@@ -2346,6 +2346,26 @@ class ProductionCavityShiftTargetEvent(models.Model):
         verbose_name_plural = "Alterações de metas manuais do turno"
 
 
+class PressCycleStage(models.Model):
+    PRESS_CHOICES = [(number, f"Prensa {number:02d}") for number in range(1, 13)]
+
+    press_number = models.PositiveSmallIntegerField("Prensa", choices=PRESS_CHOICES)
+    name = models.CharField("Etapa", max_length=80)
+    xid = models.CharField("XID", max_length=50, unique=True)
+    position = models.PositiveSmallIntegerField("Ordem", default=10)
+    parallel_group = models.CharField("Grupo paralelo", max_length=40, blank=True)
+    active = models.BooleanField("Ativa", default=True)
+    initial_stage = models.CharField(max_length=80, blank=True, editable=False)
+
+    class Meta:
+        ordering = ["press_number", "position", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["press_number", "name"], name="uniq_press_cycle_stage_name"),
+        ]
+        verbose_name = "Etapa do ciclo da prensa"
+        verbose_name_plural = "Etapas do ciclo das prensas"
+
+
 
 
 
