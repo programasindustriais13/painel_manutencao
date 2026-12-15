@@ -836,7 +836,9 @@ class ProductionStateService:
         cls,
         config: ProductionMachineConfig,
         scada_values: Dict[str, Any],
-        shift_info: Optional[Dict[str, Any]] = None
+        shift_info: Optional[Dict[str, Any]] = None,
+        *,
+        show_only_installed_matrix: bool = False,
     ) -> tuple[List[Dict[str, Any]], int, int, int, int]:
         if shift_info is None:
             shift_info = get_active_shift()
@@ -863,7 +865,7 @@ class ProductionStateService:
 
             limite_bladder_str = str(limite_bladder_scada) if limite_bladder_scada is not None else "N/A"
 
-            # Matriz exibida: correção local vigente tem prioridade sobre o SCADA.
+            # Cálculos de meta e perdas ainda usam a leitura do SCADA na ausência da instalação local.
             matriz_entry = scada_values.get(cav.xid_matriz) if cav.xid_matriz else None
             matriz_scada_val = str(matriz_entry.get("str_value", "")).strip() if matriz_entry else ""
             local_installation = ProductionCavityMatrixInstallation.objects.select_related(
@@ -961,16 +963,31 @@ class ProductionStateService:
 
             # Regras de composição para matriz/produto e lote do bladder:
             bladder_lot_info = compose_bladder_lot(prod_val, lote_val)
-            mat_info = resolve_matrix_product_display(matriz_val)
             if local_matrix:
-                mat_info = {**mat_info, "display": local_matrix.nome_exibicao or local_matrix.nome_scada or local_matrix.produto or local_matrix.codigo, "matrix_identified": True}
+                matrix_name = local_matrix.nome_exibicao or local_matrix.nome_scada or local_matrix.produto or local_matrix.codigo
+                matrix_identified = True
+                displayed_matrix_code = local_matrix.codigo
+                displayed_matrix_id = local_matrix.pk
+                matrix_origin = local_installation.get_source_display()
+            elif show_only_installed_matrix:
+                matrix_name = "Não informado"
+                matrix_identified = False
+                displayed_matrix_code = ""
+                displayed_matrix_id = None
+                matrix_origin = ""
+            else:
+                mat_info = resolve_matrix_product_display(matriz_val)
+                matrix_name = mat_info["display"]
+                matrix_identified = mat_info["matrix_identified"]
+                displayed_matrix_code = matriz_val
+                displayed_matrix_id = mat_catalog.pk if mat_catalog else None
+                matrix_origin = "SCADA"
 
-            if mat_info["matrix_identified"]:
-                model_name = mat_info["display"]
+            if matrix_identified:
                 if bladder_lot_info["status"] != "AUSENTE":
-                    produto_lote_str = f"{model_name} | Lote: {bladder_lot_info['display']}"
+                    produto_lote_str = f"{matrix_name} | Lote: {bladder_lot_info['display']}"
                 else:
-                    produto_lote_str = model_name
+                    produto_lote_str = matrix_name
             else:
                 if bladder_lot_info["status"] != "AUSENTE":
                     produto_lote_str = f"Lote: {bladder_lot_info['display']}"
@@ -994,10 +1011,10 @@ class ProductionStateService:
                 "status_code": c_status_code,
                 "status_label": c_status_label,
                 "badge_class": c_badge_class,
-                "matriz": matriz_val if matriz_val else "Não informada",
-                "matriz_id": mat_catalog.id if mat_catalog else None,
-                "matriz_nome": mat_info["display"],
-                "matriz_origem": local_installation.get_source_display() if local_installation else "SCADA",
+                "matriz": displayed_matrix_code or "Não informada",
+                "matriz_id": displayed_matrix_id,
+                "matriz_nome": matrix_name,
+                "matriz_origem": matrix_origin,
                 "lote_display": bladder_lot_info["display"],
                 "produto_val": prod_val,
                 "lote_val": lote_val,
@@ -2000,7 +2017,7 @@ class ProductionStateService:
             abertura_val = abertura_entry.get("str_value", "") if abertura_entry else None
 
             cavities_list, total_prod, total_meta, total_percent, total_percent_bar = cls.build_cavities_data(
-                cfg, scada_values, shift_info=active_shift_info
+                cfg, scada_values, shift_info=active_shift_info, show_only_installed_matrix=True
             )
 
             machines_data.append({

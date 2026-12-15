@@ -82,7 +82,7 @@
                         <p class="small text-muted mb-0 mt-1">Aguardando cadastro da cavidade e seus XIDs.</p>
                         {% else %}
                         <div class="small mt-1"><span class="text-muted">Matriz:</span> <strong>{{ cav.matriz_nome }}</strong></div>
-                        {% if cav.matriz_origem and cav.matriz_origem != 'SCADA' %}
+                        {% if cav.matriz_origem %}
                         <div class="small text-muted">Origem: {{ cav.matriz_origem }}</div>
                         {% endif %}
                         <div class="small mt-1"><span class="text-muted">Produção do turno:</span> <strong>{{ cav.producao_turno }} pneus</strong></div>

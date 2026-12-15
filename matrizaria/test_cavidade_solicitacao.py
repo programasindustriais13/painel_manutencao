@@ -9,6 +9,7 @@ from production.models import (
     ProductionCavityConfig, ProductionMachineConfig, ProductionMatrixCatalog,
     ProductionCavityMatrixInstallation, ProductionCavityMatrixInstallationEvent,
 )
+from production.services import ProductionStateService
 from .forms import SolicitacaoServicoForm
 from .models import MatrizFisica, TipoServicoMatrizaria
 from .services import MatrizariaService
@@ -134,6 +135,12 @@ class CavidadeSolicitacaoTests(TestCase):
         event = ProductionCavityMatrixInstallationEvent.objects.get()
         self.assertEqual(event.solicitacao_matrizaria_id, order.id)
         self.assertEqual(event.changed_at, approved.data_conferencia)
+        state = ProductionStateService.get_dashboard_state(scada_values={})
+        press = next(machine for machine in state["machines"] if machine["id"] == self.cavity_one.machine_config_id)
+        cavity = next(cavity for cavity in press["cavidades"] if cavity["id"] == self.cavity_one.id)
+        self.assertEqual(cavity["matriz_id"], self.model_two.id)
+        self.assertEqual(cavity["matriz_nome"], self.model_two.nome_exibicao)
+        self.assertEqual(cavity["matriz_origem"], "Matrizaria")
 
     def test_rejeicao_e_tipo_comum_nao_instalam(self):
         rejected = self._ready_for_review()

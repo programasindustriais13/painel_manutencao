@@ -3462,15 +3462,16 @@ class ProductionMatrixUXImprovementTests(TestCase):
         cav0 = next((c for c in m0["cavidades"] if c["id"] == self.cav1.id), None)
         self.assertIsNotNone(cav0)
 
-        # Validar novos atributos no dicionário da cavidade
-        self.assertEqual(cav0["matriz_nome"], self.cat4.nome_exibicao)
+        self.assertEqual(cav0["matriz_nome"], "Não informado")
+        self.assertIsNone(cav0["matriz_id"])
+        self.assertEqual(cav0["matriz_origem"], "")
         self.assertEqual(cav0["lote_display"], "6154 - 161035")
 
-    def test_dashboard_view_renders_separated_lines_and_canonical_history(self):
+    def test_dashboard_keeps_scada_matrix_history_out_of_current_card(self):
         from production.models import ProductionCavityMatrixHistory
 
         now = timezone.now()
-        ProductionCavityMatrixHistory.objects.create(
+        history = ProductionCavityMatrixHistory.objects.create(
             cavity_config=self.cav1,
             matrix_value="29",
             started_at=now - timezone.timedelta(minutes=15),
@@ -3481,10 +3482,9 @@ class ProductionMatrixUXImprovementTests(TestCase):
         self.assertEqual(response.status_code, 200)
         content = response.content.decode("utf-8")
 
-        # Confirmar nome canônico presente na resposta
-        self.assertIn(self.cat29.nome_exibicao, content)
-        # A tela inicial mostra a matriz; o lote permanece no detalhe.
-        self.assertIn("Matriz:</span> <strong>", content)
+        history_item = next(item for item in response.context["matrix_history"] if item["id"] == history.id)
+        self.assertIn(self.cat29.nome_exibicao, history_item["matriz_value"])
+        self.assertIn("Matriz:</span> <strong>Não informado</strong>", content)
         self.assertNotIn("Lote: <strong", content)
 
 

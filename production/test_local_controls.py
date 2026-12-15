@@ -1,4 +1,5 @@
 from datetime import datetime, time
+from unittest.mock import patch
 
 from django.contrib.auth.models import Group, User
 from django.core.exceptions import PermissionDenied
@@ -117,3 +118,30 @@ class LocalProductionControlsTests(TestCase):
         self.assertEqual(response.status_code, 302)
         installation = ProductionCavityMatrixInstallation.objects.get(cavity_config=self.cavity)
         self.assertEqual(installation.matrix_catalog_id, self.matrix_a.id)
+
+    def test_current_matrix_on_both_pages_requires_local_installation(self):
+        self.cavity.xid_matriz = "XID_MATRIZ_LOCAL"
+        self.cavity.save(update_fields=["xid_matriz"])
+        scada_values = {"XID_MATRIZ_LOCAL": {"str_value": self.matrix_b.codigo}}
+        self.client.force_login(self.leader)
+
+        with (
+            patch("production.services.scada_reader.get_last_values_batch", return_value=scada_values),
+            patch("production.press_overview.production_by_cavity", return_value={self.cavity.id: 0}),
+        ):
+            dashboard = self.client.get(reverse("production:dashboard"))
+            self.assertContains(dashboard, "Matriz:</span> <strong>Não informado</strong>")
+            self.assertNotRegex(dashboard.content.decode(), r'value="[^"]+"[^>]*selected>Modelo B')
+            overview = self.client.get(reverse("production:press_overview"))
+            self.assertContains(overview, '<span class="cavity-model">Não informado</span>')
+            self.assertFalse(ProductionCavityMatrixInstallation.objects.exists())
+
+            ProductionLocalControlService.set_installed_matrix(
+                self.cavity.id, self.matrix_a.id, "Instalação verificada", self.leader,
+            )
+            dashboard = self.client.get(reverse("production:dashboard"))
+            self.assertContains(dashboard, "Matriz:</span> <strong>Modelo A</strong>")
+            self.assertContains(dashboard, "Origem: Correção manual")
+            overview = self.client.get(reverse("production:press_overview"))
+            self.assertContains(overview, '<span class="cavity-model">Modelo A</span>')
+            self.assertEqual(ProductionCavityMatrixInstallationEvent.objects.count(), 1)
