@@ -1452,6 +1452,7 @@ class ProductionModelIncrement(models.Model):
     SOURCE_CHOICES = [
         ("LOCAL", "Matriz instalada localmente"),
         ("SCADA", "Matriz identificada pelo SCADA"),
+        ("ASSUMED", "Última matriz confirmada na leitura"),
         ("UNKNOWN", "Modelo não informado"),
         ("TRANSITION", "Troca entre leituras"),
     ]

@@ -8,7 +8,7 @@ from django.db import DatabaseError
 from django.test import SimpleTestCase
 from django.utils import timezone
 
-from .press_overview import build_overview, resolve_period
+from .press_overview import _legacy_transition_attributions, build_overview, resolve_period
 from .scada_production_history import (
     ProductionHistoryUnavailable, add_counter_reading, production_by_cavity,
 )
@@ -55,13 +55,13 @@ class ModelIncrementTrackerTests(SimpleTestCase):
         self.assertEqual((after["quantity"], after["model_key"]), (4, "catalog:4"))
         self.assertEqual(self.cursor.last_model_key, "catalog:4")
 
-    def test_change_with_counter_advance_is_unidentified(self):
+    def test_change_with_counter_advance_uses_confirmed_matrix(self):
         self.cursor.last_model_key = "catalog:1"
         known = ("catalog:2", "PNEU HOPPER", "LOCAL", SimpleNamespace(pk=2))
 
-        transition = self._capture(15, 1001, known)
-        self.assertEqual((transition["quantity"], transition["source"]), (5, "TRANSITION"))
-        self.assertEqual(transition["model_key"], "unknown")
+        increment = self._capture(15, 1001, known)
+        self.assertEqual((increment["quantity"], increment["source"]), (5, "ASSUMED"))
+        self.assertEqual(increment["model_key"], "catalog:2")
 
         next_increment = self._capture(18, 1002, known)
         self.assertEqual((next_increment["quantity"], next_increment["model_key"]), (3, "catalog:2"))
@@ -75,14 +75,14 @@ class ModelIncrementTrackerTests(SimpleTestCase):
         self.assertEqual(increment["model_key"], "catalog:2")
         self.assertEqual((increment["counter_before"], increment["counter_after"]), (10, 2))
 
-    def test_advance_across_shift_boundary_has_no_assumed_model(self):
+    def test_advance_across_shift_boundary_keeps_confirmed_model(self):
         self.cursor.last_model_key = "catalog:2"
         self.cursor.last_observed_at = self.start - timedelta(seconds=1)
         known = ("catalog:2", "PNEU HOPPER", "LOCAL", SimpleNamespace(pk=2))
 
         increment = self._capture(12, 1001, known)
-        self.assertEqual((increment["quantity"], increment["source"]), (2, "TRANSITION"))
-        self.assertEqual(increment["model_key"], "unknown")
+        self.assertEqual((increment["quantity"], increment["source"]), (2, "ASSUMED"))
+        self.assertEqual(increment["model_key"], "catalog:2")
 
 
 class ModelOverviewTests(SimpleTestCase):
@@ -97,8 +97,8 @@ class ModelOverviewTests(SimpleTestCase):
             ]},
         ]}
         increments = [
-            {"cavity_config_id": 7, "quantity": 4, "model_key": "catalog:1", "model_name": "PNEU ANTIGO"},
-            {"cavity_config_id": 7, "quantity": 3, "model_key": "catalog:2", "model_name": "PNEU NOVO"},
+            {"cavity_config_id": 7, "quantity": 4, "model_key": "catalog:1", "model_name": "PNEU ANTIGO", "source": "LOCAL"},
+            {"cavity_config_id": 7, "quantity": 3, "model_key": "catalog:2", "model_name": "PNEU NOVO", "source": "LOCAL"},
         ]
         increment_query = MagicMock()
         increment_query.filter.return_value = increment_query
@@ -131,6 +131,84 @@ class ModelOverviewTests(SimpleTestCase):
             result["machines"][0]["cavidades"][0]["overview_model_name"],
             "PNEU NOVO",
         )
+
+    def test_legacy_transition_changes_model_only_and_keeps_unknown_without_matrix(self):
+        now = timezone.now()
+        period = {"key": "turno_atual", "start": now - timedelta(hours=1), "end": now}
+        state = {"machines": [{"nome": "PRENSA 01", "cavidades": [
+            {"id": 7, "matriz_nome": "PNEU NOVO"}
+        ]}]}
+        increments = [
+            {"cavity_config_id": 7, "quantity": 3, "model_key": "catalog:2", "model_name": "PNEU NOVO", "source": "LOCAL"},
+            {"cavity_config_id": 7, "quantity": 2, "model_key": "unknown", "model_name": "Modelo não informado", "source": "TRANSITION"},
+            {"cavity_config_id": 7, "quantity": 1, "model_key": "unknown", "model_name": "Modelo não informado", "source": "UNKNOWN"},
+        ]
+        query = MagicMock()
+        query.order_by.return_value.values.return_value.annotate.return_value = increments
+        correction = {7: [{"cavity_config_id": 7, "quantity": 2,
+                           "model_key": "catalog:2", "model_name": "PNEU NOVO"}]}
+        with (
+            patch("production.press_overview.production_by_cavity", return_value={7: 6}),
+            patch("production.press_overview.ProductionModelIncrement.objects.filter", return_value=query),
+            patch("production.press_overview._legacy_transition_attributions", return_value=correction),
+        ):
+            result = build_overview(state, period)
+        self.assertEqual(result["total_production"], 6)
+        self.assertEqual({item["name"]: item["quantity"] for item in result["models"]}, {
+            "PNEU NOVO": 5, "Modelo não informado": 1,
+        })
+
+    def test_historical_transition_uses_latest_confirmed_event_at_reading(self):
+        now = timezone.now()
+        old = SimpleNamespace(pk=1, nome_exibicao="PNEU ANTIGO")
+        new = SimpleNamespace(pk=2, nome_exibicao="PNEU NOVO")
+        for matrix in (old, new):
+            matrix.nome_scada = matrix.produto = matrix.descricao = matrix.codigo = ""
+        tracked = MagicMock()
+        tracked.filter.return_value.values.return_value = [
+            {"cavity_config_id": 7, "observed_at": now - timedelta(seconds=1), "quantity": 1},
+            {"cavity_config_id": 7, "observed_at": now + timedelta(seconds=1), "quantity": 1},
+        ]
+        events = MagicMock()
+        events.select_related.return_value.order_by.return_value = [
+            SimpleNamespace(cavity_config_id=7, changed_at=now - timedelta(hours=1), id=1, matrix_catalog=old),
+            SimpleNamespace(cavity_config_id=7, changed_at=now, id=2, matrix_catalog=new),
+        ]
+        installations = MagicMock()
+        installations.select_related.return_value = [
+            SimpleNamespace(cavity_config_id=7, updated_at=now, matrix_catalog=new)
+        ]
+        with (
+            patch("production.press_overview.ProductionCavityMatrixInstallationEvent.objects.filter", return_value=events),
+            patch("production.press_overview.ProductionCavityMatrixInstallation.objects.filter", return_value=installations),
+        ):
+            result = _legacy_transition_attributions(tracked)
+        self.assertEqual({item["model_key"]: item["quantity"] for item in result[7]}, {
+            "catalog:1": 1, "catalog:2": 1,
+        })
+
+    def test_historical_transition_without_confirmed_matrix_stays_unknown(self):
+        now = timezone.now()
+        matrix = SimpleNamespace(
+            pk=2, nome_exibicao="PNEU NOVO", nome_scada="", produto="",
+            descricao="", codigo="",
+        )
+        tracked = MagicMock()
+        tracked.filter.return_value.values.return_value = [
+            {"cavity_config_id": 7, "observed_at": now, "quantity": 1},
+        ]
+        events = MagicMock()
+        events.select_related.return_value.order_by.return_value = []
+        installations = MagicMock()
+        installations.select_related.return_value = [
+            SimpleNamespace(cavity_config_id=7, updated_at=now + timedelta(seconds=1), matrix_catalog=matrix)
+        ]
+        with (
+            patch("production.press_overview.ProductionCavityMatrixInstallationEvent.objects.filter", return_value=events),
+            patch("production.press_overview.ProductionCavityMatrixInstallation.objects.filter", return_value=installations),
+        ):
+            result = _legacy_transition_attributions(tracked)
+        self.assertEqual(result, {})
 
     def test_model_tracking_above_scada_total_is_not_double_counted(self):
         result = self._overview(5)

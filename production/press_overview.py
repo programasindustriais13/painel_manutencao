@@ -1,12 +1,15 @@
 """Resumo operacional das prensas e dos incrementos atribuídos a cada modelo."""
 
 from collections import defaultdict
+from bisect import bisect_right
 from datetime import datetime, time, timedelta
 
 from django.db.models import Sum
 from django.utils import timezone
 
 from .models import (
+    ProductionCavityMatrixInstallation,
+    ProductionCavityMatrixInstallationEvent,
     ProductionModelIncrement,
 )
 from .scada_production_history import ProductionHistoryUnavailable, production_by_cavity
@@ -89,6 +92,69 @@ def resolve_period(params):
     }
 
 
+def _matrix_label(matrix):
+    return str(
+        matrix.nome_exibicao or matrix.nome_scada or matrix.produto
+        or matrix.descricao or matrix.codigo
+    )[:150]
+
+
+def _legacy_transition_attributions(tracked):
+    """Resolve incrementos antigos sem mudar seus registros originais."""
+    transitions = list(tracked.filter(
+        model_key="unknown", source="TRANSITION"
+    ).values("cavity_config_id", "observed_at", "quantity"))
+    if not transitions:
+        return {}
+
+    cavity_ids = {row["cavity_config_id"] for row in transitions}
+    latest_reading = max(row["observed_at"] for row in transitions)
+    events = defaultdict(list)
+    for event in ProductionCavityMatrixInstallationEvent.objects.filter(
+        cavity_config_id__in=cavity_ids, changed_at__lte=latest_reading
+    ).select_related("matrix_catalog").order_by(
+        "cavity_config_id", "changed_at", "id"
+    ):
+        events[event.cavity_config_id].append(event)
+    event_times = {
+        cavity_id: [event.changed_at for event in history]
+        for cavity_id, history in events.items()
+    }
+    installations = {
+        installation.cavity_config_id: installation
+        for installation in ProductionCavityMatrixInstallation.objects.filter(
+            cavity_config_id__in=cavity_ids
+        ).select_related("matrix_catalog")
+    }
+
+    attributed = defaultdict(lambda: defaultdict(int))
+    names = {}
+    for row in transitions:
+        cavity_id = row["cavity_config_id"]
+        observed_at = row["observed_at"]
+        history = events[cavity_id]
+        index = bisect_right(event_times.get(cavity_id, []), observed_at) - 1
+        matrix = history[index].matrix_catalog if index >= 0 else None
+        if matrix is None:
+            installation = installations.get(cavity_id)
+            if installation and installation.updated_at <= observed_at:
+                matrix = installation.matrix_catalog
+        if matrix is None:
+            continue
+        key = f"catalog:{matrix.pk}"
+        attributed[cavity_id][key] += row["quantity"]
+        names[key] = _matrix_label(matrix)
+
+    return {
+        cavity_id: [
+            {"cavity_config_id": cavity_id, "model_key": key,
+             "model_name": names[key], "quantity": quantity}
+            for key, quantity in totals.items()
+        ]
+        for cavity_id, totals in attributed.items()
+    }
+
+
 def build_overview(state, period):
     """Soma os avanços do SCADA no mesmo intervalo para todos os filtros."""
     machines = state["machines"]
@@ -118,9 +184,25 @@ def build_overview(state, period):
     )
     tracked_by_cavity = defaultdict(list)
     for increment in tracked.order_by().values(
-        "cavity_config_id", "model_key", "model_name"
+        "cavity_config_id", "model_key", "model_name", "source"
     ).annotate(quantity=Sum("quantity")):
         tracked_by_cavity[increment["cavity_config_id"]].append(increment)
+
+    if any(item["model_key"] == "unknown" for items in tracked_by_cavity.values() for item in items):
+        for cavity_id, corrections in _legacy_transition_attributions(tracked).items():
+            remaining = sum(item["quantity"] for item in corrections)
+            transition_total = sum(
+                item["quantity"] for item in tracked_by_cavity[cavity_id]
+                if item["model_key"] == "unknown" and item["source"] == "TRANSITION"
+            )
+            if remaining > transition_total:
+                continue
+            for item in tracked_by_cavity[cavity_id]:
+                if item["model_key"] == "unknown" and item["source"] == "TRANSITION":
+                    deducted = min(item["quantity"], remaining)
+                    item["quantity"] -= deducted
+                    remaining -= deducted
+            tracked_by_cavity[cavity_id].extend(corrections)
 
     model_totals = defaultdict(int)
     model_names = {"unknown": "Modelo não informado"}
@@ -134,9 +216,13 @@ def build_overview(state, period):
         quantity = by_cavity[cavity_id]
         if tracked_total <= quantity:
             for item in increments:
+                if not item["quantity"]:
+                    continue
                 model_totals[item["model_key"]] += item["quantity"]
                 model_names[item["model_key"]] = item["model_name"]
                 keys_by_cavity[cavity_id].add(item["model_key"])
+                if item["model_key"] == "unknown":
+                    partial_tracking = True
             residual = quantity - tracked_total
         else:
             # Leituras locais e histórico SCADA divergiram; não atribuir por modelo.

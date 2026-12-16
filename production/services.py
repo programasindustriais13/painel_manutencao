@@ -1073,7 +1073,7 @@ class ProductionStateService:
 
     @classmethod
     def _capture_model_increment(cls, cav, counter, scada_ts, raw_matrix, now):
-        """Grava somente deltas novos; nunca transfere produção antiga após troca."""
+        """Atribui o delta à última matriz confirmada no instante da leitura."""
         observed_at = timezone.localtime(now)
         try:
             point_time = datetime.fromtimestamp(scada_ts / 1000, tz=timezone.get_current_timezone())
@@ -1085,7 +1085,6 @@ class ProductionStateService:
         model_key, model_name, source, matrix = cls._model_for_counter_reading(
             cav, raw_matrix, observed_at
         )
-        observed_model_key = model_key
         cursor, created = ProductionCavityCounterCursor.objects.select_for_update().get_or_create(
             cavity_config=cav,
             defaults={
@@ -1112,16 +1111,13 @@ class ProductionStateService:
         quantity = counter if reset else counter - previous_counter
         if quantity > 0:
             shift_info = get_active_shift(observed_at)
-            if model_key == "unknown":
-                source = "UNKNOWN"
-            elif not reset and (
+            if source == "LOCAL" and not reset and (
                 cursor.last_model_key != model_key
                 or cursor.last_observed_at < shift_info["shift_start_dt"]
             ):
-                # Matriz ou turno mudou entre leituras: intervalo ambíguo.
-                model_key, model_name, source, matrix = (
-                    "unknown", "Modelo não informado", "TRANSITION", None
-                )
+                # A leitura usa a última matriz confirmada, mas o instante
+                # exato da produção entre duas leituras não é conhecido.
+                source = "ASSUMED"
             ProductionModelIncrement.objects.create(
                 cavity_config=cav,
                 shift=shift_info.get("shift_obj"),
@@ -1141,7 +1137,7 @@ class ProductionStateService:
 
         cursor.last_counter = counter
         cursor.last_scada_ts = scada_ts
-        cursor.last_model_key = observed_model_key
+        cursor.last_model_key = model_key
         cursor.last_observed_at = observed_at
         cursor.save(update_fields=[
             "last_counter", "last_scada_ts", "last_model_key", "last_observed_at"
