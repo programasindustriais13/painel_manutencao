@@ -14,6 +14,10 @@ from .press_cycle import build_press_capacity, format_duration, project_capacity
 from .services import get_active_shift
 
 
+SIMULATION_SALT = "production.press_cycle.simulation"
+SHIFT_SIMULATION_SALT = "production.press_cycle.shift_simulation"
+
+
 class PressCycleStageForm(forms.ModelForm):
     class Meta:
         model = PressCycleStage
@@ -55,52 +59,59 @@ def capacity(request):
     shift = get_active_shift()
     rows = build_press_capacity(shift)
     simulators = [row for row in rows if not row["status"]]
+    shift_snapshots = {}
     for row in simulators:
-        row["simulation_token"] = signing.dumps({
+        snapshot = {
             "stages": [(item["stage"].parallel_group, str(item["seconds"])) for item in row["readings"]],
             "interval": row["interval_seconds"],
             "cavities": row["cavities"],
             "shift_seconds": str(row["shift_seconds"]),
-        }, salt="production.press_cycle.simulation")
+        }
+        row["simulation_token"] = signing.dumps(snapshot, salt=SIMULATION_SALT)
+        shift_snapshots[row["number"]] = snapshot
+        row["advanced_readings"] = []
+        for index, item in enumerate(row["readings"]):
+            stage = item["stage"]
+            reading = {**item, "index": index}
+            if ("vulcanization" not in row
+                    and (stage.initial_stage == "SETVULC" or stage.name in ("SETVULC", "SET_VULC"))):
+                row["vulcanization"] = reading
+            else:
+                row["advanced_readings"].append(reading)
     return render(request, "production/press_capacity.html", {
         "rows": rows,
         "shift": shift,
         "simulators": simulators,
+        "shift_total": sum(row["per_shift"] for row in simulators) if simulators else None,
+        "shift_simulation_token": signing.dumps(shift_snapshots, salt=SHIFT_SIMULATION_SALT) if simulators else "",
     })
 
 
-@lider_producao_required
-@require_POST
-def simulate_capacity(request):
-    try:
-        snapshot = signing.loads(request.POST.get("snapshot", ""), salt="production.press_cycle.simulation")
-    except signing.BadSignature:
-        return JsonResponse({"error": "Atualize as leituras para iniciar a simulação."}, status=400)
-
+def compare_capacity(snapshot, overrides, field_prefix="stage_"):
     current_stages = [(group, Decimal(value)) for group, value in snapshot["stages"]]
     simulated_stages = list(current_stages)
     duration_field = forms.DecimalField(min_value=0, max_digits=18)
     for index, (group, seconds) in enumerate(current_stages):
-        field_name = f"stage_{index}"
-        if field_name in request.POST:
+        field_name = f"{field_prefix}{index}"
+        if field_name in overrides:
             try:
-                seconds = duration_field.clean(request.POST[field_name].strip().replace(",", "."))
+                seconds = duration_field.clean(overrides[field_name].strip().replace(",", "."))
             except forms.ValidationError:
-                return JsonResponse({
+                return {
                     "error": "Informe um tempo válido em segundos, igual ou maior que zero.",
                     "field": field_name,
-                }, status=400)
+                }
             simulated_stages[index] = (group, seconds)
 
     shift_seconds = Decimal(snapshot["shift_seconds"])
     current = project_capacity(current_stages, snapshot["interval"], snapshot["cavities"], shift_seconds)
     simulated = project_capacity(simulated_stages, snapshot["interval"], snapshot["cavities"], shift_seconds)
     if not simulated["cycle_seconds"]:
-        return JsonResponse({"error": "O tempo total do ciclo deve ser maior que zero."}, status=400)
+        return {"error": "O tempo total do ciclo deve ser maior que zero."}
 
     cycle_delta = simulated["cycle_seconds"] - current["cycle_seconds"]
     sign = "+" if cycle_delta > 0 else "−" if cycle_delta < 0 else ""
-    return JsonResponse({
+    return {
         "cycle": format_duration(simulated["cycle_seconds"]),
         "cycle_delta": sign + format_duration(abs(cycle_delta)),
         "per_hour": simulated["per_hour"],
@@ -108,7 +119,41 @@ def simulate_capacity(request):
         "per_shift": simulated["per_shift"],
         "per_shift_delta": simulated["per_shift"] - current["per_shift"],
         "parallel_stages": simulated["parallel_stages"],
-    })
+    }
+
+
+@lider_producao_required
+@require_POST
+def simulate_capacity(request):
+    try:
+        snapshot = signing.loads(request.POST.get("snapshot", ""), salt=SIMULATION_SALT)
+    except signing.BadSignature:
+        return JsonResponse({"error": "Atualize as leituras para iniciar a simulação."}, status=400)
+    result = compare_capacity(snapshot, request.POST)
+    return JsonResponse(result, status=400 if "error" in result else 200)
+
+
+@lider_producao_required
+@require_POST
+def simulate_shift_capacity(request):
+    try:
+        snapshots = signing.loads(request.POST.get("snapshot", ""), salt=SHIFT_SIMULATION_SALT)
+    except signing.BadSignature:
+        return JsonResponse({"error": "Atualize as leituras para iniciar a simulação."}, status=400)
+
+    results = {"shift_total": 0, "shift_delta": 0, "parallel_stages": []}
+    for number, snapshot in snapshots.items():
+        result = compare_capacity(snapshot, request.POST, field_prefix=f"press_{number}_stage_")
+        if "error" in result:
+            result["error"] = f"Prensa {int(number):02d}. {result['error']}"
+            return JsonResponse(result, status=400)
+        results[f"press_{number}_cycle"] = result["cycle"]
+        results[f"press_{number}_per_shift"] = result["per_shift"]
+        results[f"press_{number}_delta"] = result["per_shift_delta"]
+        results["shift_total"] += result["per_shift"]
+        results["shift_delta"] += result["per_shift_delta"]
+        results["parallel_stages"].extend(f"{number}_{index}" for index in result["parallel_stages"])
+    return JsonResponse(results)
 
 
 @superuser_required

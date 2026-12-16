@@ -96,7 +96,7 @@ class PressCycleTests(TestCase):
             patch("production.press_cycle.scada_reader.get_last_values_batch", return_value=readings) as reader,
         ):
             page = self.client.get(reverse("production:press_capacity"))
-            self.assertContains(page, "Simulador de capacidade")
+            self.assertContains(page, "Simulador e capacidade individual")
             self.assertContains(page, 'name="stage_2"')
             self.assertEqual(len(page.context["simulators"]), 1)
             snapshot = page.context["simulators"][0]["simulation_token"]
@@ -122,6 +122,50 @@ class PressCycleTests(TestCase):
         self.assertEqual(list(PressCycleStage.objects.values_list("name", "active")), [
             ("VULC", True), ("DESCOMP", True), ("AR", True),
         ])
+
+    def test_shift_simulator_totals_only_presses_with_complete_readings(self):
+        user = get_user_model().objects.create_user(username="shift-simulator", is_staff=True)
+        self.client.force_login(user)
+        readings = {}
+        for number, vulcanization in ((1, "SETVULC"), (9, "SET_VULC")):
+            stages = ((vulcanization, 675, ""), ("DESCOMP", 30, "PAR"), ("AR", 45, "PAR"))
+            for position, (name, seconds, group) in enumerate(stages):
+                xid = f"DP_{number}_{name}"
+                PressCycleStage.objects.create(press_number=number, name=name, xid=xid, position=position, parallel_group=group)
+                readings[xid] = numeric_reading(seconds)
+        PressCycleStage.objects.create(press_number=3, name="SETVULC", xid="DP_3")
+        start = timezone.now()
+        shift = {"nome": "Turno A", "shift_start_dt": start, "shift_end_dt": start + timedelta(hours=12)}
+
+        with (
+            patch("production.views_press_cycle.get_active_shift", return_value=shift),
+            patch("production.press_cycle.scada_reader.get_last_values_batch", return_value=readings) as reader,
+        ):
+            page = self.client.get(reverse("production:press_capacity"))
+            self.assertEqual(page.context["shift_total"], 298)
+            self.assertContains(page, "2 de 12 prensas incluídas no total")
+            self.assertContains(page, 'name="press_1_stage_0"', count=1)
+            self.assertContains(page, 'name="press_9_stage_0"', count=1)
+            self.assertNotContains(page, 'name="press_3_stage_0"')
+            self.assertNotContains(page, "data-simulate-press")
+            snapshot = page.context["shift_simulation_token"]
+            url = reverse("production:simulate_shift_capacity")
+
+            response = self.client.post(url, {
+                "snapshot": snapshot, "press_1_stage_0": "600", "press_9_stage_2": "20",
+            })
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {
+                "shift_total": 312, "shift_delta": 14,
+                "press_1_cycle": "10 min 45 s", "press_1_per_shift": 116, "press_1_delta": 10,
+                "press_9_cycle": "11 min 45 s", "press_9_per_shift": 196, "press_9_delta": 4,
+                "parallel_stages": ["1_2", "9_1"],
+            })
+            invalid = self.client.post(url, {"snapshot": snapshot, "press_9_stage_2": "-4"})
+            self.assertEqual(invalid.status_code, 400)
+            self.assertEqual(invalid.json()["field"], "press_9_stage_2")
+            self.assertEqual(self.client.post(url, {"snapshot": snapshot + "x"}).status_code, 400)
+            reader.assert_called_once()
 
     def write_import_workbook(self, path, names):
         workbook = Workbook()

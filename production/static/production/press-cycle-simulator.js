@@ -1,37 +1,30 @@
 (() => {
     const simulator = document.getElementById("press-simulator");
     const selector = document.getElementById("simulator-press");
-    const forms = Array.from(simulator.querySelectorAll("[data-simulator-form]"));
+    const individualForms = Array.from(simulator.querySelectorAll("[data-simulator-form]"));
+    const shiftForm = document.querySelector("[data-shift-simulator]");
 
     function selectPress() {
-        for (const form of forms) {
+        for (const form of individualForms) {
             form.hidden = form.dataset.simulatorForm !== selector.value;
         }
     }
 
     selector.addEventListener("change", selectPress);
-    for (const button of document.querySelectorAll("[data-simulate-press]")) {
-        button.hidden = false;
-        button.addEventListener("click", () => {
-            selector.value = button.dataset.simulatePress;
-            selectPress();
-            document.getElementById("press-simulator-title").focus();
-        });
-    }
-
-    for (const form of forms) {
+    for (const form of [shiftForm, ...individualForms]) {
         const inputs = Array.from(form.querySelectorAll("[data-stage-input]"));
         const outputs = Array.from(form.querySelectorAll("[data-simulation-result]"));
         const markers = Array.from(form.querySelectorAll("[data-parallel-index]"));
         const initialValues = outputs.map(output => output.textContent.trim());
-        const initialMarkers = markers.filter(marker => !marker.hidden).map(marker => Number(marker.dataset.parallelIndex));
+        const initialMarkers = markers.filter(marker => !marker.hidden).map(marker => marker.dataset.parallelIndex);
         const status = form.querySelector("[data-simulation-status]");
         let timer;
         let pending;
 
         function showParallelStages(indices) {
+            const active = new Set(indices.map(String));
             for (const marker of markers) {
-                marker.hidden = !indices.includes(Number(marker.dataset.parallelIndex));
+                marker.hidden = !active.has(marker.dataset.parallelIndex);
             }
         }
 
@@ -49,6 +42,8 @@
             status.textContent = message;
             const invalidInput = inputs.find(input => input.name === fieldName);
             if (invalidInput) {
+                const group = invalidInput.closest("details");
+                if (group) group.open = true;
                 invalidInput.setAttribute("aria-invalid", "true");
                 invalidInput.classList.add("is-invalid");
             }
@@ -118,5 +113,6 @@
     }
 
     selectPress();
+    shiftForm.hidden = false;
     simulator.querySelector("[data-simulator-interactive]").hidden = false;
 })();

@@ -11,6 +11,7 @@ urlpatterns = [
     path("painel/evolucao/", views.press_shift_trend, name="press_shift_trend"),
     path("painel/capacidade/", views_press_cycle.capacity, name="press_capacity"),
     path("painel/capacidade/simular/", views_press_cycle.simulate_capacity, name="simulate_press_capacity"),
+    path("painel/capacidade/simular-turno/", views_press_cycle.simulate_shift_capacity, name="simulate_shift_capacity"),
     path("cavidades/<int:cavity_id>/corrigir-matriz/", views.correct_cavity_matrix, name="matrix_correct"),
     path("cavidades/<int:cavity_id>/meta-turno/", views.set_cavity_shift_target, name="shift_target_set"),
     path("maquinas/<int:pk>/", views.machine_detail, name="machine_detail"),
